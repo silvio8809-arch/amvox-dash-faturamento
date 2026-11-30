@@ -1,6 +1,6 @@
 # Especificação — Dashboard TV Faturamento & Logística (AMVOX)
 
-**Versão 1.55** · 27/11/2026 · Dono das definições: Silvio Amaral (Controladoria) · Mantido por: Claude
+**Versão 1.57** · 30/11/2026 · Dono das definições: Silvio Amaral (Controladoria) · Mantido por: Claude
 
 > Documento de consulta e de validação. Descreve **o que cada número do painel significa e como é
 > calculado**. Toda definição nova aprovada pelo Silvio gera uma nova versão deste documento, com a
@@ -161,12 +161,26 @@ data de entrega continua "em trânsito"; a devolução aparece na coluna *Devolu
       em protocolo**. Reclassificar = nova conferência. No primeiro caso, comunicado THOR ao time de Logística ("a NF X foi
       classificada como NÃO ENVIADA À LOG, mas consta no protocolo on-line Y, cujo aceite foi dado por … em …; favor rever a
       classificação") — liga pelo parâmetro `JUST_NAO_ENVIADA_COMUNICA`. O Excel leva a coluna CONFERÊNCIA NO PROTOCOLO.
+    - **Justificativa desatualizada → ENTREGA REALIZADA automática** (Silvio 27/11/2026, migração 030): se a nota já tem
+      **data de entrega no TOTVS** e o dash a mostra **ENTREGUE** (origem Financeiro, GFE, título quitado ou remessa), qualquer
+      justificativa diferente de ENTREGA REALIZADA — inclusive a nota ainda sem justificativa — passa sozinha para
+      **ENTREGA REALIZADA**. Rastro no histórico imutável: antes × depois, e no "quem" o texto *automático — entrega registrada
+      no TOTVS em dd/mm/aaaa (origem X)*. Roda depois de cada carga do ETL (função `dash_just_entrega_auto`, só service_role;
+      falha não desfaz a carga). Nota devolvida ou cancelada não entra. Na estreia (27/11/2026) foram 133 notas: 56 AG.EXPEDIÇÃO,
+      22 EM ROTA, 11 NFS NÃO ENVIADA, 6 AG.TRATATIVA FINANCEIRA, 4 AG.TRATATIVA COMERCIAL, 4 FATURAMENTO TRANSPORTADOR e 30 sem
+      justificativa.
+    - **Alerta diário THOR — NFS NÃO ENVIADA PARA LOGÍSTICA** (Silvio 27/11/2026): nota pendente de entrega (sem data de
+      entrega, não cancelada) com essa justificativa e que **não consta** em protocolo enviado à LOG vai num alerta ao
+      **Afonso**, com cópia ao Comercial e à Logística, com duas saídas: **(a) refaturar** (com chamado) ou **(b) chamado para
+      cancelar a venda** e liberar o estoque (`.claude/scripts/alerta_nf_nao_enviada_log.py`; sem nota, não envia).
   - **Responsável** — nome da pessoa que a Logística indica para realizar a ação (texto livre; a tela sugere
     os nomes já usados).
     **Padrão: Ingride Soares**, responsável geral da Logística (Silvio 05/10/2026): toda nota sem responsável informado é dela —
     a tela mostra o nome com a marca *padrão*; delegar = trocar o nome. No banco (migração 009) o campo nasce com o padrão e, se for
     gravado vazio, volta para o padrão. O Excel leva RESPONSÁVEL e RESPONSÁVEL DEFINIDO? (informado × padrão).
   - **Prazo** — data até a qual o responsável deve realizar a ação. A tela marca *vencido há N dias*, *vence
+- **Protocolo** (Silvio 30/11/2026, migração 031) — coluna logo depois de *Status roteirização*: número e data do **protocolo de liberação para expedição** mais recente da nota (seção 15-A) e o **status** dele: *Aceito pela LOG* (quem e quando) · *Aguardando aceite da LOG* · *Aceite parcial — reimpressão pendente* · *Reimpressão enviada — aguardando LOG* · *Enviado só ao Fiscal (antes de 04/11)*. Nota sem protocolo: *Sem protocolo* (NF-mãe de venda à ordem: *expede pela remessa*); para Controladoria e Faturamento, a situação do quadro de aptas (apta, retida com o motivo, segurada, venda com bonificação pendente/reprovada) — a Logística não vê essa parte, como na aba Protocolos. Lida uma vez por carga da tela, só para as notas da fila (função `prot_status_nf`). Excel: PROTOCOLO e STATUS DO PROTOCOLO.
+  - **THOR semanal** (segunda, 09h15; terça se a segunda não for dia útil): notas da fila com protocolo **aceito pela LOG há mais de 20 dias** e **sem roteirização** (nenhum romaneio) → Clenio (gerente de Logística), Cc Lucas (diretor de operações), pedindo verificar se faz sentido. Liga pelo parâmetro `THOR_PROT_SEM_ROT_ATIVO`.
 - **Status roteirização** (pedido da Logística, Silvio 14/10/2026) — **primeira coluna do plano de ação**. Vem da
   carga automática (não é digitado): o **romaneio do GFE** atrelado à nota — documento de carga `GW1010` (tipo NFS,
   `GW1_NRROM`) → romaneio `GWN010` — e a previsão de entrega `GWU_DTPENT`. Três textos:
@@ -557,6 +571,8 @@ Pedido do Gerente Comercial (via Silvio): o cliente só aceita receber a compra 
 | 1.53 | 24/11/2026 | Protocolo automático da **venda liberada por bonificação aprovada** passa a aparecer no **quadro de protocolos**, com aceite, confirmação de leitura e lembrete iguais aos demais (só não passa pela aprovação do Fiscal); PROT-2026-046 e 047 carregados na central (seção 15-A.2) | Silvio Amaral |
 | 1.54 | 27/11/2026 | Justificativa da fila sem entrega = lista suspensa padronizada de 8 itens, sem texto livre (existentes convertidas; texto cortado no histórico); cadastro da lista pela coordenadora/gerente de Logística (botão ⚙ Justificativas); NFS NÃO ENVIADA PARA LOGÍSTICA conferida no protocolo on-line (marca na tela + comunicado THOR à LOG, ligável) — seção 7.1, migração 028 | Silvio Amaral |
 | 1.55 | 27/11/2026 | **Tráfego:** telas e TV deixam de recarregar por relógio — só quando há carga nova (consulta mínima a cada 2 min); Protocolos relê só a central a cada 10 min (seção 14). Regra dura para todo desenvolvimento novo | Silvio Amaral |
+| 1.56 | 27/11/2026 | Justificativa desatualizada (nota já ENTREGUE com data de entrega no TOTVS) vira **ENTREGA REALIZADA** automaticamente a cada carga, com rastro no histórico (133 notas na estreia); alerta diário THOR das notas NFS NÃO ENVIADA PARA LOGÍSTICA ao Afonso, Cc Comercial e LOG — seção 7.1, migração 030 | Silvio Amaral |
+| 1.57 | 30/11/2026 | Fila sem entrega: coluna **Protocolo** (nº + status do protocolo de expedição da nota; Excel) — migração 031; THOR semanal de protocolo aceito pela LOG há mais de 20 dias e sem roteirização ao Clenio, Cc Lucas (seção 7.1) | Silvio Amaral |
 | 1.31 | 28/10/2026 | Aba **Protocolos**: bonificação **sem faturamento** deixa de ser retida automaticamente — vira **ALERTA** (fica apta e segue no protocolo); **retida** só com RETER indicado pelo gestor ou venda do 1º pedido cancelada — migração 032 (seção 15-A) | Silvio Amaral |
 | 1.30 | 22/10/2026 | Aba **Protocolos**: fim do modo teste; **reenvio por exceção** (REPROTOCOLAR); **Liberar** vale na hora; filtros NF/cliente valem também para as aptas — migração 020 (seção 15-A) | Silvio Amaral |
 | 1.29 | 22/10/2026 | Aba **Protocolos**: **confirmação de leitura** como ciência pelo e-mail de notificação, **lembrete** só sem nenhuma confirmação, **modo teste** de e-mail — migração 019 (seção 15-A) | Silvio Amaral |

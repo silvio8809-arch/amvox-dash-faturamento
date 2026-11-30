@@ -43,7 +43,7 @@ MIGRACOES = RAIZ / "db/migrations"
 ESPEC = RAIZ / "docs/ESPECIFICACAO_DASH_TV.md"
 # Versão da especificação que ESTE código implementa. Mudou regra aprovada → sobe aqui E no
 # documento (linha "**Versão X.Y**"). Se divergirem, o resumo da rodada avisa (não bloqueia).
-ESPEC_VERSAO = "1.55"
+ESPEC_VERSAO = "1.57"
 
 # MANIFESTO — tudo o que a carga grava. Tabela nova no cache = uma linha aqui + migração em
 # db/migrations/ + montagem no main(). A rotina agendada só roda este arquivo: ela passa a
@@ -1290,8 +1290,25 @@ def main():
         + (f" (tentativa {n}; {(time.time() - inicio_rodada) / 60:.0f} min desde o início "
            f"da rodada)" if n > 1 else ""))
     resumo(gravados)
+    justificativa_entrega_auto()
     aptas_protocolo()
     return 0
+
+
+def justificativa_entrega_auto():
+    """Fila sem entrega (Silvio 27/11/2026, migração 030): justificativa da LOG desatualizada — NF já ENTREGUE com data de
+    entrega no TOTVS — vira ENTREGA REALIZADA, com rastro no histórico (antes × depois; quem = regra automática + data e
+    origem da entrega). Falha aqui não desfaz a carga."""
+    try:
+        chave = chave_service()
+        req = urllib.request.Request(f"{SUPABASE_URL}/rest/v1/rpc/dash_just_entrega_auto", data=b"{}", method="POST",
+                                     headers={"apikey": chave, "Authorization": f"Bearer {chave}",
+                                              "Content-Type": "application/json"})
+        n = json.load(urllib.request.urlopen(req, timeout=60))
+        if n:
+            log(f"justificativas atualizadas para ENTREGA REALIZADA (entrega já no TOTVS): {n}")
+    except Exception as e:
+        log(f"justificativa → entrega realizada: não atualizei ({e})")
 
 
 def aptas_protocolo():
