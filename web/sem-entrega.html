@@ -32,6 +32,13 @@
   .just .quem{font-size:10.5px;color:var(--cinza);white-space:nowrap}
   .just .quem.ok{color:#14603F} .just .quem.err{color:var(--vermelho)}
   .just .falta{border-color:var(--laranja)}
+  /* 031 (Silvio 30/11/2026): protocolo de liberação para expedição da NF e o status dele */
+  .prot{display:flex;flex-direction:column;gap:2px;min-width:150px;text-align:left;font-size:12px;line-height:1.3}
+  .prot b{font-weight:700;color:var(--navy)}
+  .prot .stp{display:inline-block;padding:1px 7px;border-radius:99px;font:600 10.5px var(--texto);width:max-content;max-width:100%}
+  .prot .ok{background:#E6F4EE;color:#14603F} .prot .ag{background:#FFF3DC;color:#8A5B00}
+  .prot .al{background:#FCE9E9;color:var(--vinho)} .prot .ne{background:#EEF1F6;color:var(--cinza)}
+  .prot .q{font-size:10.5px;color:var(--cinza)}
   /* 027/028 (Silvio 27/11/2026): lista padronizada · conferência NFS NÃO ENVIADA × protocolo · cadastro pela LOG */
   .just .cprot{font-size:10.5px;line-height:1.35;border-radius:5px;padding:3px 6px}
   .just .cprot.alerta{background:#FCE9E9;color:var(--vinho);font-weight:600}
@@ -595,6 +602,43 @@ function dicaRot(r){
   const sai = r.romaneio_saida ? ` · saída ${dataBrIso(r.romaneio_saida.slice(0,10))}${r.romaneio_saida.length > 10 ? ' ' + r.romaneio_saida.slice(11,16) : ''}` : '';
   return al + `Romaneio ${r.romaneio}${r.romaneio_situacao ? ' · ' + r.romaneio_situacao : ''}${sai}${r.romaneio_origem ? ' · pela ' + r.romaneio_origem : ''}`;
 }
+/* ---- PROTOCOLO (migração 031, Silvio 30/11/2026): nº do protocolo de liberação para expedição da NF + status dele.
+   Lido UMA vez por carga da tela (RPC prot_status_nf, só as chaves da fila — regra de tráfego); mesmas regras de
+   visibilidade da aba Protocolos (a situação de nota ainda sem protocolo só aparece para Controladoria/Faturamento). */
+const PROT = {ok:false, porNF:{}};
+async function carregarProtNF(){
+  try {
+    const chaves = CACHE.nfs.filter(x => x.faixa_entrega).map(x => `${x.filial}|${x.serie}|${x.nf}`);
+    if(!chaves.length) return;
+    const res = await SB.rpc('prot_status_nf', {p_chaves: chaves});
+    if(res.error) return;                                   // migração 031 ainda não rodada → coluna mostra "indisponível"
+    PROT.ok = true; PROT.porNF = {};
+    (res.data || []).forEach(p => { PROT.porNF[`${p.filial}|${p.doc}|${p.serie}`] = p; });
+  } catch(_){}
+}
+const ST_PROT = {ACEITO_LOG:['ok','Aceito pela LOG'], AGUARDANDO_LOG:['ag','Aguardando aceite da LOG'],
+  REIMP_PENDENTE:['al','Aceite parcial — reimpressão pendente'], REIMP_ENVIADA:['ag','Reimpressão enviada — aguardando LOG'],
+  SO_FISCAL:['ne','Enviado só ao Fiscal (antes de 04/11)']};
+const APTA_TXT = {APTA:'Apta — ainda sem protocolo', RETIDA:'Retida', SEGURADA:'Segurada — erro de emissão',
+  BONIF_PENDENTE:'Venda c/ bonificação pendente', BONIF_REPROVADA:'Venda c/ bonificação reprovada'};
+const protDe = r => PROT.porNF[chNF(r)];
+function txtProt(r){
+  const p = protDe(r); if(!p) return r.venda_ordem ? 'NF-mãe de venda à ordem — expede pela remessa' : 'Sem protocolo';
+  if(!p.protocolo) return APTA_TXT[p.apta] || ('Sem protocolo' + (p.apta ? ' — ' + p.apta : ''));
+  return `${p.protocolo} · ${(ST_PROT[p.status] || ['', p.status])[1]}` + (p.aceite_por ? ` (${p.aceite_por}, ${dtHora(p.aceite_em)})` : '');
+}
+const ordProt = r => { const p = protDe(r); return p && p.protocolo ? p.protocolo : 'ZZ ' + txtProt(r); };
+function celProt(r){
+  if(!PROT.ok) return indisp('031_protocolo_status_nf.sql');
+  const p = protDe(r);
+  if(!p) return `<div class="prot"><span class="stp ne">${r.venda_ordem ? 'NF-mãe V.O. — pela remessa' : 'Sem protocolo'}</span></div>`;
+  if(!p.protocolo) return `<div class="prot"><span class="stp ${p.apta === 'APTA' ? 'ne' : 'al'}" title="${escA(p.motivo || '')}">${escA(APTA_TXT[p.apta] || p.apta || 'Sem protocolo')}</span>` +
+    (p.motivo ? `<span class="q">${escA(p.motivo)}</span>` : '') + '</div>';
+  const [cls, rot] = ST_PROT[p.status] || ['ne', p.status];
+  return `<div class="prot"><b>${escA(p.protocolo)}</b><span class="q">de ${p.data ? dataBrIso(p.data) : ''}</span>` +
+    `<span class="stp ${cls}">${escA(rot)}</span>` +
+    (p.aceite_por ? `<span class="q">${escA(p.aceite_por)} · ${dtHora(p.aceite_em)}</span>` : '') + '</div>';
+}
 function celRot(r){
   if(!('romaneio' in r)) return indisp('011_roteirizacao.sql');
   const a = alertaRot(r);
@@ -871,6 +915,7 @@ const COLS = [
   {k:'vencimento_real', t:'Vencimento', fmt:F.data},
   {k:'dias_sem_entrega', t:'Dias úteis', html:r => `<span class="et ${clsFx(r)}" title="Dias úteis desde a emissão (sem sábado, domingo e feriados nacionais e de Camaçari)">${r.dias_sem_entrega} d.u.</span>`},
   {k:'_rot',  t:'Status roteirização', esq:true, html:celRot, grupo:'Plano de ação'},
+  {k:'_prot', t:'Protocolo',     esq:true, html:celProt, grupo:'Plano de ação'},
   {k:'_stord', t:'Status',       esq:true, html:celStatus, grupo:'Plano de ação'},
   {k:'_just', t:'Justificativa', esq:true, html:celJust, grupo:'Plano de ação'},
   {k:'_resp', t:'Responsável',   esq:true, html:celResp, grupo:'Plano de ação'},
@@ -930,7 +975,7 @@ function pintar(){
   $('tSub').textContent = `${F.int(l.length)} notas · ${F.curto(totSaldo)} em aberto`;
   _nFila = l.length; _vFila = totSaldo; pintarDica();
   l.forEach(x => { const j = JUST.porNF[chNF(x)] || {};      // permite ordenar pelas colunas do plano
-    x._just = rotJust(x); x._resp = respEf(x); x._prazo = j.prazo || ''; x._stord = ordStatus(x); x._rot = ordRot(x); });
+    x._just = rotJust(x); x._resp = respEf(x); x._prazo = j.prazo || ''; x._stord = ordStatus(x); x._rot = ordRot(x); x._prot = ordProt(x); });
   TAB ? TAB.dados(l) : (TAB = new Tabela({alvo:'tabela', colunas:COLS, linhas:l, ordem:'dias_sem_entrega', porPagina:40,
     aoClicar:r => selAlterna('cliente', r.cliente_nome||'—'), aoPintar:ligarJust}));
   const cli = {}; filtraSel(base,'cliente').forEach(x => cli[x.cliente_nome||'—'] = (cli[x.cliente_nome||'—']||0)+1);
@@ -1513,7 +1558,7 @@ function pintarSubVo(maes){
 }
 
 iniciarPagina(async () => {
-  await Promise.all([carregarVendaOrdem(), carregarJustificativas()]);
+  await Promise.all([carregarVendaOrdem(), carregarJustificativas(), carregarProtNF()]);
   $('fFaixa').innerHTML = '<option value="">Todas</option>' + FAIXAS.map(f => `<option value="${f.k}">${f.rot}</option>`).join('');
   montaFiltroJust();
   if(JUST.podeCad){ $('bJustCad').style.display = ''; $('bJustCad').onclick = abrirJustCad; }   // 028: só coordenadora/gerente LOG (+ ADM)
@@ -1540,6 +1585,8 @@ iniciarPagina(async () => {
      {t:'VENCIMENTO',k:'vencimento_real',w:13},{t:'DIAS ÚTEIS SEM ENTREGA',k:'dias_sem_entrega',w:20},
      {t:'FAIXA',w:16,val:r => (FX_POR_K[fxDe(r)] || {}).rot || ''},
      {t:'STATUS ROTEIRIZAÇÃO',w:40,val:r => 'romaneio' in r ? txtRot(r) : ''},
+     {t:'PROTOCOLO',w:16,val:r => (protDe(r) || {}).protocolo || ''},
+     {t:'STATUS DO PROTOCOLO',w:46,val:r => PROT.ok ? txtProt(r) : ''},
      {t:'ALERTA ROTEIRIZAÇÃO',w:16,val:r => 'romaneio' in r ? alertaRot(r).nivel : ''},
      {t:'MOTIVO DO ALERTA',w:44,val:r => 'romaneio' in r ? alertaRot(r).motivo : ''},
      {t:'ROMANEIO',w:12,val:r => r.romaneio ? r.romaneio + (r.romaneio_origem ? ' (' + r.romaneio_origem + ')' : '') : ''},
