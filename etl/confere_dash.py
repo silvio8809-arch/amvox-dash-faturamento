@@ -103,8 +103,13 @@ def sb(path, rng=None, prefer=None):
         req.add_header("Range", rng)
     if prefer:
         req.add_header("Prefer", prefer)
+    req.add_header("Accept-Encoding", "gzip")   # 01/12/2026 (tráfego do Supabase): resposta compactada
     with urllib.request.urlopen(req, timeout=120) as r:
-        return json.loads(r.read().decode()), r.headers.get("Content-Range")
+        b = r.read()
+        if r.headers.get("Content-Encoding") == "gzip":
+            import gzip
+            b = gzip.decompress(b)
+        return json.loads(b.decode()), r.headers.get("Content-Range")
 
 
 def sb_tudo(path, pagina=1000):

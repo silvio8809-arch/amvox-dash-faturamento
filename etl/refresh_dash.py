@@ -43,7 +43,7 @@ MIGRACOES = RAIZ / "db/migrations"
 ESPEC = RAIZ / "docs/ESPECIFICACAO_DASH_TV.md"
 # Versão da especificação que ESTE código implementa. Mudou regra aprovada → sobe aqui E no
 # documento (linha "**Versão X.Y**"). Se divergirem, o resumo da rodada avisa (não bloqueia).
-ESPEC_VERSAO = "1.58"
+ESPEC_VERSAO = "1.59"
 
 # MANIFESTO — tudo o que a carga grava. Tabela nova no cache = uma linha aqui + migração em
 # db/migrations/ + montagem no main(). A rotina agendada só roda este arquivo: ela passa a
@@ -934,8 +934,13 @@ def remove_orfas(tabela, linhas, chave_svc, campos_chave, campo_data, de, ate, t
     while True:
         url = (f"{SUPABASE_URL}/rest/v1/{tabela}?select={sel}"
                f"&{campo_data}=gte.{d(de)}&{campo_data}=lte.{d(ate)}")
-        req = urllib.request.Request(url, headers={**cab, "Range": f"{off}-{off+999}"})
-        pag = _json.load(urllib.request.urlopen(req, timeout=60))
+        req = urllib.request.Request(url, headers={**cab, "Range": f"{off}-{off+999}", "Accept-Encoding": "gzip"})
+        with urllib.request.urlopen(req, timeout=60) as _r:     # 01/12/2026 (tráfego do Supabase): resposta compactada
+            _b = _r.read()
+            if _r.headers.get("Content-Encoding") == "gzip":
+                import gzip
+                _b = gzip.decompress(_b)
+        pag = _json.loads(_b)
         existentes += pag; off += 1000
         if len(pag) < 1000:
             break

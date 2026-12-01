@@ -32,19 +32,20 @@ const F = {
    (e pular outra) — o total sai errado sem erro nenhum. `nf` se repete em dash_venda_linha
    (uma linha por linha de produto) e `nf_dev` em dash_devolucao (o número é do cliente).
    Achado em 22/09/2026: uma NF apareceu com AUDIO duas vezes, R$ 163,65 a mais. */
-async function tudo(tabela, campos, ordem){
+async function tudo(tabela, campos, ordem, filtro){
   /* Desde 23/09/2026 o cache vai de jan/2025 (~20 mil NF, ~25 mil linhas região × linha): lendo
      página por página em série eram dezenas de idas e voltas. Agora o 1º pedido traz o TOTAL e o
      resto sai em lotes de 6 pedidos simultâneos. A ordem das páginas se mantém (Promise.all
      preserva a ordem) e `ordem` continua tendo de ser a PK completa. */
   const PAG = 1000, LOTE = 6;
-  const r0 = await SB.from(tabela).select(campos, {count:'exact'}).order(ordem).range(0, PAG-1);
+  const sel = (opc) => { let x = SB.from(tabela).select(campos, opc); if(filtro) x = filtro(x); return x.order(ordem); };
+  const r0 = await sel({count:'exact'}).range(0, PAG-1);
   if(r0.error) throw r0.error;
   const out = [...r0.data];
   if(r0.data.length < PAG) return out;
   if(typeof r0.count !== 'number'){               // sem total: volta à leitura em série
     for(let de = PAG;; de += PAG){
-      const { data, error } = await SB.from(tabela).select(campos).order(ordem).range(de, de+PAG-1);
+      const { data, error } = await sel().range(de, de+PAG-1);
       if(error) throw error;
       out.push(...data);
       if(data.length < PAG) return out;
@@ -54,36 +55,98 @@ async function tudo(tabela, campos, ordem){
   for(let de = PAG; de < r0.count; de += PAG) inicios.push(de);
   for(let i = 0; i < inicios.length; i += LOTE){
     const lote = await Promise.all(inicios.slice(i, i+LOTE).map(de =>
-      SB.from(tabela).select(campos).order(ordem).range(de, de+PAG-1)));
+      sel().range(de, de+PAG-1)));
     for(const r of lote){ if(r.error) throw r.error; out.push(...r.data); }
   }
   return out;
 }
 
+/* ============================================================================
+   CÓPIA LOCAL DAS TABELAS DO DASH (Silvio 01/12/2026 — tráfego do Supabase estourou a cota)
+   Antes: TODA abertura de página baixava a base inteira (notas desde jan/2025 ≈ 20 MB + devoluções 5 MB).
+   Agora a base fica no navegador (IndexedDB) e só se baixa de novo o que mudou:
+     · mesma carga (dash_refresh_log) que a cópia → usa a cópia, ZERO download;
+     · carga nova → só as linhas com updated_at depois da carga da cópia (o ETL só regrava o que mudou)
+       + conferência do TOTAL de linhas (pega nota excluída/cancelada: total diferente → leitura completa);
+     · cópia de outro dia, ausente, ilegível, ?semcache=1 na URL ou navegador sem armazenamento → leitura completa (como antes).
+   Os dados que as pessoas gravam (justificativas, histórico, prazos) NÃO passam por aqui: continuam lidos na hora.
+   ========================================================================== */
+const LC = { db: undefined, forcar: /[?&]semcache=1/.test(location.search) };
+function _lcAbre(){
+  if(LC.db !== undefined) return Promise.resolve(LC.db);
+  return new Promise(res => {
+    try {
+      const r = indexedDB.open('amvox_dash_cache', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('t');
+      r.onsuccess = () => { LC.db = r.result; res(LC.db); };
+      r.onerror = r.onblocked = () => { LC.db = null; res(null); };
+    } catch(_){ LC.db = null; res(null); }
+  });
+}
+async function _lcLe(k){
+  const db = await _lcAbre(); if(!db) return null;
+  return new Promise(res => { try { const q = db.transaction('t').objectStore('t').get(k); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); } catch(_){ res(null); } });
+}
+async function _lcGrava(k, v){
+  const db = await _lcAbre(); if(!db) return;
+  return new Promise(res => { try { const t = db.transaction('t', 'readwrite'); t.objectStore('t').put(v, k); t.oncomplete = t.onerror = t.onabort = () => res(); } catch(_){ res(); } });
+}
+const _hojeLocal = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+let _marcaCarga = null;   // { fim: finished_at da última carga OK } — lida uma vez por abertura (consulta de 1 linha)
+async function marcaCarga(){
+  if(_marcaCarga) return _marcaCarga;
+  const r = await SB.from('dash_refresh_log').select('finished_at').eq('ok', true).order('finished_at', {ascending:false}).limit(1);
+  _marcaCarga = { fim: r.data && r.data[0] ? r.data[0].finished_at : null };
+  return _marcaCarga;
+}
+/* `ordem` = chave primária completa (mesma regra do tudo()); campos tem de trazer updated_at para o delta */
+async function tudoCache(tabela, campos, ordem){
+  const m = await marcaCarga(), k = tabela + '|' + campos + '|' + ordem, hoje = _hojeLocal();
+  const pk = ordem.split(','), ch = x => pk.map(c => x[c]).join('|');
+  const c = LC.forcar ? null : await _lcLe(k);
+  if(c && m.fim && c.marca === m.fim && c.dia === hoje) return c.linhas;                    // mesma carga: nada a baixar
+  if(c && m.fim && c.dia === hoje && c.marca && Array.isArray(c.linhas)){
+    try {                                                                                     // carga nova: só o que mudou
+      const novos = await tudo(tabela, campos, ordem, x => x.gt('updated_at', c.marca));
+      const mapa = new Map(c.linhas.map(x => [ch(x), x]));
+      novos.forEach(x => mapa.set(ch(x), x));
+      const tot = await SB.from(tabela).select(pk[0], {count:'exact', head:true});
+      if(!tot.error && typeof tot.count === 'number' && tot.count === mapa.size){
+        const linhas = [...mapa.values()];
+        await _lcGrava(k, { marca: m.fim, dia: hoje, linhas });
+        return linhas;
+      }
+    } catch(_){ /* qualquer falha no delta → leitura completa abaixo */ }
+  }
+  const linhas = await tudo(tabela, campos, ordem);
+  if(m.fim) await _lcGrava(k, { marca: m.fim, dia: hoje, linhas });
+  return linhas;
+}
+
 const CACHE = {};
 async function carregarCache(){
   if(CACHE.nfs) return CACHE;
-  const [nfs, devs, log] = await Promise.all([
-    tudo('dash_nf_saida','*','filial,nf,serie'),
-    tudo('dash_devolucao','*','filial,nf_dev,serie_dev,cliente_cod,cliente_loja'),
-    SB.from('dash_refresh_log').select('finished_at,ok').eq('ok',true).order('finished_at',{ascending:false}).limit(1)
+  const m = await marcaCarga();
+  const [nfs, devs] = await Promise.all([
+    tudoCache('dash_nf_saida','*','filial,nf,serie'),
+    tudoCache('dash_devolucao','*','filial,nf_dev,serie_dev,cliente_cod,cliente_loja')
   ]);
   CACHE.nfs = nfs; CACHE.devs = devs;
-  CACHE.atualizado = log.data && log.data[0] ? new Date(log.data[0].finished_at) : null;
+  CACHE.atualizado = m.fim ? new Date(m.fim) : null;
   return CACHE;
 }
 
 /* dash_venda_linha tem grão NF x LINHA DE PRODUTO — 424 das 1.876 notas têm mais de uma
    linha, então somar por NF aqui DUPLICA nota. Carrega só quando a tela pede. */
 async function carregarVendaLinha(){
-  if(!CACHE.vls) CACHE.vls = await tudo('dash_venda_linha','*','filial,nf,serie,linha');
+  if(!CACHE.vls) CACHE.vls = await tudoCache('dash_venda_linha','*','filial,nf,serie,linha');
   return CACHE.vls;
 }
 
 /* Venda à ordem: as NOTAS DE REMESSA (5923/6923). A NF-mãe já está em CACHE.nfs
    (venda_ordem = true); a entrega é controlada pelas remessas (regra do Silvio 23/09/2026). */
 async function carregarVendaOrdem(){
-  if(!CACHE.vo) CACHE.vo = await tudo('dash_vo_remessa','*','filial,nf,serie');
+  if(!CACHE.vo) CACHE.vo = await tudoCache('dash_vo_remessa','*','filial,nf,serie');
   return CACHE.vo;
 }
 
