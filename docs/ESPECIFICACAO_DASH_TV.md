@@ -1,6 +1,6 @@
 # Especificação — Dashboard TV Faturamento & Logística (AMVOX)
 
-**Versão 1.57** · 30/11/2026 · Dono das definições: Silvio Amaral (Controladoria) · Mantido por: Claude
+**Versão 1.58** · 01/12/2026 · Dono das definições: Silvio Amaral (Controladoria) · Mantido por: Claude
 
 > Documento de consulta e de validação. Descreve **o que cada número do painel significa e como é
 > calculado**. Toda definição nova aprovada pelo Silvio gera uma nova versão deste documento, com a
@@ -173,6 +173,20 @@ data de entrega continua "em trânsito"; a devolução aparece na coluna *Devolu
       entrega, não cancelada) com essa justificativa e que **não consta** em protocolo enviado à LOG vai num alerta ao
       **Afonso**, com cópia ao Comercial e à Logística, com duas saídas: **(a) refaturar** (com chamado) ou **(b) chamado para
       cancelar a venda** e liberar o estoque (`.claude/scripts/alerta_nf_nao_enviada_log.py`; sem nota, não envia).
+    - **THOR semanal por justificativa** (Silvio 01/12/2026 — quarta-feira 09h45, dia útil; `.claude/scripts/alerta_justificativas_semanal.py`,
+      parâmetro `THOR_JUST_SEMANAL_ATIVO`): notas da fila (sem data de entrega, não canceladas) agrupadas pela justificativa, um
+      comunicado por regra, uma vez por semana enquanto houver nota:
+      **NFS NÃO ENVIADA PARA LOGÍSTICA** → Mayara (Faturamento/Fiscal) cobrando o reenvio; sai quando a nota passa a constar em
+      protocolo com aceite do time LOG · **FATURAMENTO TRANSPORTADOR com boleto/cobrança nas Observações** → Contas a Receber
+      (Cc gerente Financeiro: boletos ativos e não vencidos? vencido → avisar a LOG e reenviar, com protesto se for a política) e,
+      em paralelo, Clenio (Cc Lucas): o que falta para preencher a data de entrega? · **FATURAMENTO TRANSPORTADOR sem boleto** →
+      responsável do plano (sem ele, Clenio), Cc Clenio e Lucas: preencher a data de entrega (cobrança no fluxo normal do
+      Financeiro) · **AG.EXPEDIÇÃO há mais de 30 dias no status** (pelo histórico) → Clenio, Cc Lucas · **AG.CANCELAMENTO** com nº
+      de chamado nas Observações → Fiscal, Cc Ingrid, analistas da LOG e Afonso; sem chamado → Ingrid (Cc Clenio e Lucas): qual
+      chamado foi aberto? · **AG.TRATATIVA COMERCIAL** → Afonso e time Comercial, Cc Eron · **AG.TRATATIVA FINANCEIRA** → Contas a
+      Receber, Cc gerente Financeiro (não reconhecendo, falar com a coordenação de Logística) · **EM ROTA DE ENTREGA** → nada ·
+      **ENTREGA REALIZADA sem data de entrega** → Ingrid e Clenio, Cc Lucas. Gerente e diretor da área em cópia (LOG = Clenio/Lucas;
+      Comercial = Afonso/Eron). Destinatário **sem acesso ao Dash** → o comunicado leva o **Excel** das notas (sem dar acesso).
   - **Responsável** — nome da pessoa que a Logística indica para realizar a ação (texto livre; a tela sugere
     os nomes já usados).
     **Padrão: Ingride Soares**, responsável geral da Logística (Silvio 05/10/2026): toda nota sem responsável informado é dela —
@@ -573,6 +587,7 @@ Pedido do Gerente Comercial (via Silvio): o cliente só aceita receber a compra 
 | 1.55 | 27/11/2026 | **Tráfego:** telas e TV deixam de recarregar por relógio — só quando há carga nova (consulta mínima a cada 2 min); Protocolos relê só a central a cada 10 min (seção 14). Regra dura para todo desenvolvimento novo | Silvio Amaral |
 | 1.56 | 27/11/2026 | Justificativa desatualizada (nota já ENTREGUE com data de entrega no TOTVS) vira **ENTREGA REALIZADA** automaticamente a cada carga, com rastro no histórico (133 notas na estreia); alerta diário THOR das notas NFS NÃO ENVIADA PARA LOGÍSTICA ao Afonso, Cc Comercial e LOG — seção 7.1, migração 030 | Silvio Amaral |
 | 1.57 | 30/11/2026 | Fila sem entrega: coluna **Protocolo** (nº + status do protocolo de expedição da nota; Excel) — migração 031; THOR semanal de protocolo aceito pela LOG há mais de 20 dias e sem roteirização ao Clenio, Cc Lucas (seção 7.1) | Silvio Amaral |
+| 1.58 | 01/12/2026 | **THOR semanal por justificativa** (quarta-feira): um comunicado por regra de justificativa padrão da fila sem entrega (Fiscal, Contas a Receber, LOG, Comercial), gerente e diretor em cópia, Excel para quem não tem acesso ao Dash — seção 7.1 | Silvio Amaral |
 | 1.31 | 28/10/2026 | Aba **Protocolos**: bonificação **sem faturamento** deixa de ser retida automaticamente — vira **ALERTA** (fica apta e segue no protocolo); **retida** só com RETER indicado pelo gestor ou venda do 1º pedido cancelada — migração 032 (seção 15-A) | Silvio Amaral |
 | 1.30 | 22/10/2026 | Aba **Protocolos**: fim do modo teste; **reenvio por exceção** (REPROTOCOLAR); **Liberar** vale na hora; filtros NF/cliente valem também para as aptas — migração 020 (seção 15-A) | Silvio Amaral |
 | 1.29 | 22/10/2026 | Aba **Protocolos**: **confirmação de leitura** como ciência pelo e-mail de notificação, **lembrete** só sem nenhuma confirmação, **modo teste** de e-mail — migração 019 (seção 15-A) | Silvio Amaral |
