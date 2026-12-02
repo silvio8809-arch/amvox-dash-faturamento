@@ -36,9 +36,17 @@ hora fica de fora. Confere, para o MÊS CORRENTE e o ANTERIOR, nota a nota:
   DEVOLUÇÕES . dash_devolucao (valor_contabil, digitação)  × FAT PLUS ORIGEM='DEV' (−DEVOLUCAO)
 Divergência = pendência (nunca ajuste). Nota emitida/digitada depois do corte = só informa.
 
+JANELA LEVE (Silvio 02/12/2026 — tráfego do Supabase FREE)
+-----------------------------------------------------------
+De hora em hora a conferência lê do cache (e da origem) só os ÚLTIMOS 90 DIAS de emissão
+(~1/4 a menos de linhas por rodada; antes ~12 leituras da base inteira por dia). A base inteira
+(janela do último refresh, ~120 dias, + o informativo do que envelheceu) roda 1× por dia, na rodada
+final (a partir de 16h25, junto com o espelho FAT PLUS) ou com --completa. Paginação ordenada pela PK.
+
 Uso:  python3 etl/confere_dash.py            # corte = started_at do último refresh ok
       python3 etl/confere_dash.py --corte "2026-09-21 14:14"   # corte manual (local)
       python3 etl/confere_dash.py --dias 120
+      python3 etl/confere_dash.py --completa   # base inteira fora da rodada final
 Saída: 0 = bateu · 1 = pendência · 2 = não deu para conferir (VPN/conexão/log ausente).
 Queda de conexão no meio da conferência também sai 2 — não é pendência (Silvio 23/09/2026).
 """
@@ -56,6 +64,7 @@ TOL_FP  = 0.015          # espelho FAT PLUS: a view arredonda por item — 1 cen
 # vazamentos CONHECIDOS da view (o painel está certo): NF 000278810/1 cancelada que a view ainda conta (set/26)
 FP_EXCECOES = {("010102", "000278810", "1")}
 ESPELHO_A_PARTIR = "16:25"   # rodada final do dia (tarefa das 16h30)
+JANELA_LEVE = 90          # dias conferidos nas rodadas de hora em hora (base inteira só na final)
 SKEW_MAX = 120           # segundos de diferença tolerada entre Mac e servidor
 
 
@@ -151,6 +160,8 @@ def main():
                     help="janela manual; sem ela vale a janela GRAVADA no último refresh ok")
     ap.add_argument("--corte", help='corte manual, hora local "AAAA-MM-DD HH:MM"')
     ap.add_argument("--espelho", action="store_true", help="força o espelho FAT PLUS fora da rodada final")
+    ap.add_argument("--completa", action="store_true",
+                    help="confere a janela inteira do retrato fora da rodada final (padrão: últimos 90 dias)")
     args = ap.parse_args()
 
     if not vpn_ok():
@@ -185,6 +196,15 @@ def main():
         de   = (hoje - dt.timedelta(days=dias)).strftime("%Y%m%d")
         ate  = hoje.strftime("%Y%m%d")
         log(f"janela {de} a {ate} ({dias} dias)")
+    # rodada de hora em hora: só os últimos 90 dias (tráfego do Supabase FREE, 02/12/2026)
+    completa = (args.completa or args.dias is not None
+                or dt.datetime.now().strftime("%H:%M") >= ESPELHO_A_PARTIR)
+    if not completa:
+        de_leve = (hoje - dt.timedelta(days=JANELA_LEVE)).strftime("%Y%m%d")
+        if de_leve > de:
+            de = de_leve
+        log(f"conferência LEVE: janela {de} a {ate} (últimos {JANELA_LEVE} dias; "
+            f"a base inteira roda a partir de {ESPELHO_A_PARTIR} ou com --completa)")
     de_iso = f"{de[:4]}-{de[4:6]}-{de[6:]}"
 
     # ---------------------------------------------------------------- origem
@@ -243,7 +263,9 @@ def main():
 
     # ---------------------------------------------------------------- cache
     cache, fora_janela = {}, {}
-    for c in sb_tudo("dash_nf_saida?select=filial,nf,serie,valor_faturado,emissao,status"):
+    filtro = "" if completa else f"&emissao=gte.{de_iso}"   # leve: o servidor já corta a janela
+    for c in sb_tudo("dash_nf_saida?select=filial,nf,serie,valor_faturado,emissao,status"
+                     f"&order=filial,nf,serie{filtro}"):
         k = (c["filial"].strip(), c["nf"].strip(), c["serie"].strip())
         (cache if (c["emissao"] or "") >= de_iso else fora_janela)[k] = c
 
@@ -360,7 +382,8 @@ def espelho_fatplus(fatplus, cache, origem, antes_do_corte, m_ant, m_cor, corte)
               and c.get("status") != "CANCELADA"}
     pn_dev = {}
     for d in sb_tudo("dash_devolucao?select=filial,nf_dev,serie_dev,cliente_cod,cliente_loja,dt_digitacao,valor_contabil"
-                     f"&dt_digitacao=gte.{iso(m_ant)}-01&valor_contabil=gt.0"):
+                     f"&dt_digitacao=gte.{iso(m_ant)}-01&valor_contabil=gt.0"
+                     "&order=filial,nf_dev,serie_dev,cliente_cod,cliente_loja"):
         k = (d["filial"].strip(), d["nf_dev"].strip(), d["serie_dev"].strip(),
              (d["cliente_cod"] or "").strip() + (d["cliente_loja"] or "").strip())
         a = pn_dev.setdefault(k, {"mes": d["dt_digitacao"][:7].replace("-", ""), "v": 0.0})
