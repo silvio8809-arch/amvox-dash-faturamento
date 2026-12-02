@@ -1,6 +1,6 @@
 # Especificação — Dashboard TV Faturamento & Logística (AMVOX)
 
-**Versão 1.59** · 01/12/2026 · Dono das definições: Silvio Amaral (Controladoria) · Mantido por: Claude
+**Versão 1.60** · 02/12/2026 · Dono das definições: Silvio Amaral (Controladoria) · Mantido por: Claude
 
 > Documento de consulta e de validação. Descreve **o que cada número do painel significa e como é
 > calculado**. Toda definição nova aprovada pelo Silvio gera uma nova versão deste documento, com a
@@ -532,6 +532,19 @@ Pedido do Gerente Comercial (via Silvio): o cliente só aceita receber a compra 
 - **Comunicados (rotina da fila, 15 min):** (a) 1º aviso à Controladoria — "falta você aprovar/reprovar"; (b) posição diária, dias úteis a partir das 09h, ao gerente do pedido de venda (`C5_XCODGER`; vazio → gerente do vendedor; sem gerente → Controladoria) com Cc LOG, só das notas avisadas à Controladoria no dia anterior ou antes; (c) aprovada → **protocolo automático** à LOG (origem `BONIF_LIBERADA`) com o quadro "PODE LIBERAR" e a orientação de expedir junto com a NF de bonificação — **aparece no quadro de protocolos e segue o aceite da LOG, a confirmação de leitura e o lembrete exatamente como os demais protocolos; a única diferença é não passar pela aprovação do Fiscal** (Silvio 24/11/2026; na central = tipo Automático, "venda liberada (bonificação aprovada pela Controladoria)"); (d) reprovada → gerente, Cc Afonso, Samuel e Fernanda (`BONIF_REPROV_CC`).
 - **Saída manual:** botão "Liberar" com justificativa (`prot_liberar_venda_bonif`) — os pedidos BON citados deixam de reter as vendas do cliente. Venda cancelada sai do quadro sozinha.
 - **Controle:** `prot_bonif_venda` (situação, pedidos, gerente e data de cada aviso). Parâmetros: `BONIF_VENDA_ATIVA`, `BONIF_AVISO_CONTROLADORIA`, `BONIF_REPROV_CC`, `BONIF_GERENTE_IGNORAR` (000021 REISTAR).
+- **Aprimoramentos (Silvio 02/12/2026, migração 030):**
+  - 🔴 **Aprovar não basta — a venda só é liberada com a NF de bonificação AUTORIZADA** (DANFE). Pedido aprovado sem NF autorizada continua
+    retendo a venda, com o motivo "Venda c/ Bonf. aprovada — aguardando NF de bonificação". O aviso à Controladoria ("falta você aprovar")
+    só sai quando há pedido realmente pendente de decisão.
+  - **Validade de 30 dias** (`BONIF_VALIDADE_DIAS`): pedido de bonificação com mais de 30 dias de emissão deixa de reter a venda; a retida
+    cujo pedido venceu é encerrada com esse motivo.
+  - **Posição diária também das REPROVADAS** (`BONIF_POSICAO_REPROVADAS`): ao gerente, Cc LOG, até o Fiscal clicar em **Liberar** (com
+    justificativa) ou a venda ser cancelada. **Fiscal em cópia** (`BONIF_FISCAL_CC`) do aviso de reprovada e da posição com reprovada.
+  - **Bonificação lançada depois do protocolo** (`BONIF_POS_PROTOCOLO`, controle `prot_bonif_pos_prot`): venda já liberada em protocolo
+    (últimos 30 dias), ainda sem entrega, cujo cliente+loja teve pedido de bonificação emitido no dia do protocolo ou depois → comunicado
+    à LOG **SEGURAR EXPEDIÇÃO**; depois, **PODE EXPEDIR** junto com a NF de bonificação (autorizada) ou o desfecho (reprovada → consultar o
+    Comercial; cancelada ou vencida → segue o fluxo normal).
+  - Os três comunicados nascem desligados até a aprovação das prévias.
 
 ## 16. Em aberto — aguardando definição
 
@@ -590,6 +603,7 @@ Pedido do Gerente Comercial (via Silvio): o cliente só aceita receber a compra 
 | 1.57 | 30/11/2026 | Fila sem entrega: coluna **Protocolo** (nº + status do protocolo de expedição da nota; Excel) — migração 031; THOR semanal de protocolo aceito pela LOG há mais de 20 dias e sem roteirização ao Clenio, Cc Lucas (seção 7.1) | Silvio Amaral |
 | 1.58 | 01/12/2026 | **THOR semanal por justificativa** (quarta-feira): um comunicado por regra de justificativa padrão da fila sem entrega (Fiscal, Contas a Receber, LOG, Comercial), gerente e diretor em cópia, Excel para quem não tem acesso ao Dash — seção 7.1 | Silvio Amaral |
 | 1.59 | 01/12/2026 | **Tráfego — cópia local:** as telas e a TV guardam a base no navegador e baixam só o que mudou a cada carga (conferência do total; leitura completa 1× por dia); rotinas do Mac com resposta compactada — seção 14 | Silvio Amaral |
+| 1.60 | 02/12/2026 | **Venda × bonificação:** venda só liberada com a NF de bonificação autorizada; validade de 30 dias do pedido de bonificação; posição diária também das reprovadas (até o Liberar do Fiscal) e Fiscal em cópia; aviso SEGURAR / PODE EXPEDIR quando a bonificação entra depois do protocolo — migração 030 (seção 15-A.2) | Silvio Amaral |
 | 1.31 | 28/10/2026 | Aba **Protocolos**: bonificação **sem faturamento** deixa de ser retida automaticamente — vira **ALERTA** (fica apta e segue no protocolo); **retida** só com RETER indicado pelo gestor ou venda do 1º pedido cancelada — migração 032 (seção 15-A) | Silvio Amaral |
 | 1.30 | 22/10/2026 | Aba **Protocolos**: fim do modo teste; **reenvio por exceção** (REPROTOCOLAR); **Liberar** vale na hora; filtros NF/cliente valem também para as aptas — migração 020 (seção 15-A) | Silvio Amaral |
 | 1.29 | 22/10/2026 | Aba **Protocolos**: **confirmação de leitura** como ciência pelo e-mail de notificação, **lembrete** só sem nenhuma confirmação, **modo teste** de e-mail — migração 019 (seção 15-A) | Silvio Amaral |
