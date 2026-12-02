@@ -1,6 +1,6 @@
 # Especificação — Dashboard TV Faturamento & Logística (AMVOX)
 
-**Versão 1.60** · 02/12/2026 · Dono das definições: Silvio Amaral (Controladoria) · Mantido por: Claude
+**Versão 1.61** · 02/12/2026 · Dono das definições: Silvio Amaral (Controladoria) · Mantido por: Claude
 
 > Documento de consulta e de validação. Descreve **o que cada número do painel significa e como é
 > calculado**. Toda definição nova aprovada pelo Silvio gera uma nova versão deste documento, com a
@@ -431,7 +431,8 @@ as mães das remessas daquele pedido.
 ## 14. Atualização automática
 
 - **Tela:** 🔴 **só recarrega quando há carga nova** (Silvio 27/11/2026 — REGRA DURA de tráfego: a cota de tráfego do banco estourou). A cada 2 minutos a tela pergunta só "houve carga nova?" (última atualização gravada) e recarrega quando houver — a TV e todas as telas passam a ver o retrato novo poucos minutos depois de cada carga, sem rebaixar a base inteira por relógio (antes: a cada 10 min nas telas e de hora em hora na TV). A aba Protocolos relê só os protocolos e as notas aptas a cada 10 min (dado que muda fora da carga). Aba em segundo plano não consulta; ao voltar para ela, confere na hora. O recarregamento zera filtros e rolagem; não acontece com a tela de login aberta, com campo em edição ou com a página ocupada.
-- **Cópia local no navegador** (Silvio 01/12/2026 — a cota de tráfego seguia estourando: cada abertura de página baixava a base inteira, ~25 MB): as tabelas da carga (notas de saída, devoluções, região × linha, venda à ordem; na TV, notas e devoluções) ficam guardadas no navegador. **Mesma carga** → nenhum download; **carga nova** → só as linhas regravadas depois da carga da cópia (`updated_at`) + conferência do total de linhas (total diferente = nota excluída/cancelada → leitura completa); **1ª abertura do dia**, cópia ilegível, janela anônima ou `?semcache=1` na URL → leitura completa, como antes. Justificativas, histórico, prazos e protocolos **não** passam pela cópia: continuam lidos na hora. As rotinas do Mac (carga, conferência, protocolo) pedem as respostas compactadas (gzip, ~8x menos tráfego).
+- **Cópia local no navegador** (Silvio 01/12/2026 — a cota de tráfego seguia estourando: cada abertura de página baixava a base inteira, ~25 MB): as tabelas da carga (notas de saída, devoluções, região × linha, venda à ordem; na TV, notas e devoluções) ficam guardadas no navegador. **Mesma carga** → nenhum download; **carga nova** → só as linhas regravadas depois da carga da cópia (`updated_at`) + conferência do total de linhas (total diferente = nota excluída/cancelada → leitura completa); cópia com **mais de 7 dias**, cópia ilegível, janela anônima ou `?semcache=1` na URL → leitura completa, como antes. Justificativas, histórico, prazos e protocolos **não** passam pela cópia: continuam lidos na hora. As rotinas do Mac (carga, conferência, protocolo) pedem as respostas compactadas (gzip, ~8x menos tráfego).
+- **Cópia local — ajustes de 02/12/2026** (a 1ª carga do dia ainda fazia cada navegador rebaixar a base inteira, 13 a 17 vezes por pessoa/dia): (1) a carga **só muda a marca de atualização (`updated_at`) da linha que mudou de fato** — inclusive na gravação completa da 1ª rodada do dia, que antes remarcava as 22 mil notas; (2) a cópia **vale entre dias** e só é refeita por inteiro a cada **7 dias**; (3) a **TV e as telas usam a MESMA cópia** (antes a TV tinha a sua, com outras colunas — duas leituras completas por pessoa); (4) total diferente (nota cancelada/excluída) → baixa **só as chaves** e tira da cópia o que sumiu, sem rebaixar a base; (5) a varredura de notas que sumiram do Protheus confere primeiro pela **contagem** da janela e só baixa as chaves se o total não bater (varredura inteira 1× por dia, na 1ª rodada); (6) a conferência de hora em hora olha só os últimos 90 dias — base inteira 1× por dia, às 16h30. Meta: tráfego ≤ 150 MB por dia útil.
 
 - **Quando:** de hora em hora das 09h às 16h e uma rodada final às 16h30, em dias úteis. Fora disso a
   TV mostra o último retrato, sempre com a data e a hora dele.
@@ -447,6 +448,9 @@ as mães das remessas daquele pedido.
   4. nota que sumiu do Protheus sai do painel, mas só se a sobra for menor que 5% (proteção contra
      extração incompleta).
 - **Conferência** após cada carga: o painel é comparado nota a nota com o Protheus, cortando pela
+  hora da extração. Diferença vira pendência no resumo. **Janela (02/12/2026, tráfego):** nas cargas de hora em hora
+  confere só as notas dos **últimos 90 dias** de emissão (~1,9 mil em vez de ~22 mil); a base inteira do retrato é
+  conferida 1× por dia, na rodada final (16h30), junto com o espelho FAT PLUS.
 - **Espelho FAT PLUS (03/11/2026) — 1× por dia, na rodada final (16h30):** a view calcula o faturamento na hora
   (≈ 80 s só para 2 meses), então não roda nas cargas de hora em hora (conferência = ≈ 13 s). Compara, **nota a nota**, o **mês corrente e o anterior**
   com a FAT PLUS — bruto (origem FAT) e devoluções (origem DEV, valor contábil pela digitação). A FAT PLUS já
@@ -454,7 +458,6 @@ as mães das remessas daquele pedido.
   mês** (Silvio). Qualquer nota só na view, só no painel ou com valor diferente vira **pendência** no resumo;
   nota emitida/digitada depois da extração só informa. Exceção conhecida: NF 000278810 (cancelada que a view
   ainda conta).
-  hora da extração. Diferença vira pendência no resumo.
 - **Sempre a última versão do código:** a rotina agendada só executa os programas do projeto; o que
   gravar e como está no próprio código (manifesto das tabelas). Tabela ou regra nova passa a valer na
   primeira rodada depois de publicada, e o resumo de cada rodada é gerado pelo código.
@@ -604,6 +607,7 @@ Pedido do Gerente Comercial (via Silvio): o cliente só aceita receber a compra 
 | 1.58 | 01/12/2026 | **THOR semanal por justificativa** (quarta-feira): um comunicado por regra de justificativa padrão da fila sem entrega (Fiscal, Contas a Receber, LOG, Comercial), gerente e diretor em cópia, Excel para quem não tem acesso ao Dash — seção 7.1 | Silvio Amaral |
 | 1.59 | 01/12/2026 | **Tráfego — cópia local:** as telas e a TV guardam a base no navegador e baixam só o que mudou a cada carga (conferência do total; leitura completa 1× por dia); rotinas do Mac com resposta compactada — seção 14 | Silvio Amaral |
 | 1.60 | 02/12/2026 | **Venda × bonificação:** venda só liberada com a NF de bonificação autorizada; validade de 30 dias do pedido de bonificação; posição diária também das reprovadas (até o Liberar do Fiscal) e Fiscal em cópia; aviso SEGURAR / PODE EXPEDIR quando a bonificação entra depois do protocolo — migração 030 (seção 15-A.2) | Silvio Amaral |
+| 1.61 | 02/12/2026 | **Tráfego — 3ª rodada:** a carga só remarca (`updated_at`) a nota que mudou de fato; cópia local vale 7 dias (não mais 1 dia); TV e telas na mesma cópia; nota cancelada baixa só as chaves; varredura de notas sumidas confere pela contagem; conferência de hora em hora só nos últimos 90 dias (base inteira às 16h30) — seção 14 | Silvio Amaral |
 | 1.31 | 28/10/2026 | Aba **Protocolos**: bonificação **sem faturamento** deixa de ser retida automaticamente — vira **ALERTA** (fica apta e segue no protocolo); **retida** só com RETER indicado pelo gestor ou venda do 1º pedido cancelada — migração 032 (seção 15-A) | Silvio Amaral |
 | 1.30 | 22/10/2026 | Aba **Protocolos**: fim do modo teste; **reenvio por exceção** (REPROTOCOLAR); **Liberar** vale na hora; filtros NF/cliente valem também para as aptas — migração 020 (seção 15-A) | Silvio Amaral |
 | 1.29 | 22/10/2026 | Aba **Protocolos**: **confirmação de leitura** como ciência pelo e-mail de notificação, **lembrete** só sem nenhuma confirmação, **modo teste** de e-mail — migração 019 (seção 15-A) | Silvio Amaral |
