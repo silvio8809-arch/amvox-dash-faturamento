@@ -298,7 +298,7 @@ async function tudo(tabela, campos, ordem, filtro){
      · mesma carga (dash_refresh_log) que a cópia → usa a cópia, ZERO download;
      · carga nova → só as linhas com updated_at depois da carga da cópia (o ETL só regrava o que mudou)
        + conferência do TOTAL de linhas (pega nota excluída/cancelada: total diferente → leitura completa);
-     · cópia de outro dia, ausente, ilegível, ?semcache=1 na URL ou navegador sem armazenamento → leitura completa (como antes).
+     · cópia ausente, ilegível, com mais de 7 dias, ?semcache=1 na URL ou navegador sem armazenamento → leitura completa (como antes).
    Os dados que as pessoas gravam (justificativas, histórico, prazos) NÃO passam por aqui: continuam lidos na hora.
    ========================================================================== */
 const LC = { db: undefined, forcar: /[?&]semcache=1/.test(location.search) };
@@ -321,7 +321,6 @@ async function _lcGrava(k, v){
   const db = await _lcAbre(); if(!db) return;
   return new Promise(res => { try { const t = db.transaction('t', 'readwrite'); t.objectStore('t').put(v, k); t.oncomplete = t.onerror = t.onabort = () => res(); } catch(_){ res(); } });
 }
-const _hojeLocal = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 let _marcaCarga = null;   // { fim: finished_at da última carga OK } — lida uma vez por abertura (consulta de 1 linha)
 async function marcaCarga(){
   if(_marcaCarga) return _marcaCarga;
@@ -329,27 +328,39 @@ async function marcaCarga(){
   _marcaCarga = { fim: r.data && r.data[0] ? r.data[0].finished_at : null };
   return _marcaCarga;
 }
+/* 02/12/2026 (3ª rodada do tráfego): a cópia vale ENTRE DIAS — o ETL passou a manter o updated_at da linha que não mudou, então
+   o delta da 1ª carga do dia é só o que mudou de fato (antes, toda a base). Leitura completa só com cópia de mais de 7 dias,
+   ?semcache=1 ou falha. Total diferente (nota excluída/cancelada) → baixa só as CHAVES e tira da cópia o que sumiu.
+   ⚠️ Mesma função em web/painel.js e web/index.html (a TV não carrega o painel.js) — mudou num, muda no outro.
+   Painel e TV pedem as tabelas com '*' → UMA cópia por tabela no navegador (antes a TV tinha a sua, com outras colunas). */
+const LC_VALIDADE = 7 * 24 * 3600 * 1000;
 /* `ordem` = chave primária completa (mesma regra do tudo()); campos tem de trazer updated_at para o delta */
 async function tudoCache(tabela, campos, ordem){
-  const m = await marcaCarga(), k = tabela + '|' + campos + '|' + ordem, hoje = _hojeLocal();
+  const m = await marcaCarga(), k = tabela + '|' + campos + '|' + ordem;
   const pk = ordem.split(','), ch = x => pk.map(c => x[c]).join('|');
   const c = LC.forcar ? null : await _lcLe(k);
-  if(c && m.fim && c.marca === m.fim && c.dia === hoje) return c.linhas;                    // mesma carga: nada a baixar
-  if(c && m.fim && c.dia === hoje && c.marca && Array.isArray(c.linhas)){
-    try {                                                                                     // carga nova: só o que mudou
+  const desde = c ? (c.completa_em || (c.dia ? new Date(c.dia + 'T00:00:00').getTime() : 0)) : 0;   // cópia do formato de 01/12 ('dia')
+  const valida = !!(c && c.marca && Array.isArray(c.linhas) && desde && Date.now() - desde < LC_VALIDADE);
+  if(valida && m.fim && c.marca === m.fim) return c.linhas;                                    // mesma carga: nada a baixar
+  if(valida && m.fim){
+    try {                                                                                       // carga nova: só o que mudou
       const novos = await tudo(tabela, campos, ordem, x => x.gt('updated_at', c.marca));
       const mapa = new Map(c.linhas.map(x => [ch(x), x]));
       novos.forEach(x => mapa.set(ch(x), x));
       const tot = await SB.from(tabela).select(pk[0], {count:'exact', head:true});
+      if(!tot.error && typeof tot.count === 'number' && tot.count !== mapa.size){                // sumiu nota: confere só as chaves
+        const vivas = new Set((await tudo(tabela, ordem, ordem)).map(ch));
+        for(const kk of [...mapa.keys()]) if(!vivas.has(kk)) mapa.delete(kk);
+      }
       if(!tot.error && typeof tot.count === 'number' && tot.count === mapa.size){
         const linhas = [...mapa.values()];
-        await _lcGrava(k, { marca: m.fim, dia: hoje, linhas });
+        await _lcGrava(k, { marca: m.fim, completa_em: desde, linhas });
         return linhas;
       }
     } catch(_){ /* qualquer falha no delta → leitura completa abaixo */ }
   }
   const linhas = await tudo(tabela, campos, ordem);
-  if(m.fim) await _lcGrava(k, { marca: m.fim, dia: hoje, linhas });
+  if(m.fim) await _lcGrava(k, { marca: m.fim, completa_em: Date.now(), linhas });
   return linhas;
 }
 
@@ -378,9 +389,10 @@ async function montar(mesEscolhido){
     const [nfs, devs, logs] = await Promise.all([
       // ⚠️ ordem = PK COMPLETA: a leitura é paginada e `nf`/`nf_dev` se repetem — com chave não
       // única o Postgres pode repetir/pular linha entre páginas (bug corrigido no painel.js 22/09).
-      // 01/12/2026: cópia local + delta por updated_at (tráfego do Supabase) — updated_at entra nos campos para o delta
-      tudoCache('dash_nf_saida','filial,nf,serie,emissao,valor_faturado,cliente_nome,cnpj_raiz,status,faixa_entrega,saldo_aberto,dias_sem_entrega,updated_at','filial,nf,serie'),
-      tudoCache('dash_devolucao','filial,nf_dev,serie_dev,cliente_cod,cliente_loja,emissao_dev,valor,cliente_nome,motivo_causa,devolucao_venda,dt_digitacao,valor_contabil,updated_at','filial,nf_dev,serie_dev,cliente_cod,cliente_loja'),
+      // 01/12/2026: cópia local + delta por updated_at (tráfego do Supabase). 02/12/2026: '*' = A MESMA cópia do painel.js
+      // (antes a TV pedia só as colunas dela e o navegador guardava duas cópias, uma leitura completa a mais por pessoa)
+      tudoCache('dash_nf_saida','*','filial,nf,serie'),
+      tudoCache('dash_devolucao','*','filial,nf_dev,serie_dev,cliente_cod,cliente_loja'),
       SB.from('dash_refresh_log').select('finished_at,ok').eq('ok', true).order('finished_at',{ascending:false}).limit(1)
     ]);
     // meses disponíveis no cache, do mais recente para o mais antigo

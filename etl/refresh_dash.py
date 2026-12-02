@@ -929,6 +929,16 @@ def remove_orfas(tabela, linhas, chave_svc, campos_chave, campo_data, de, ate, t
     import urllib.request, urllib.parse, json as _json
     cab = {"apikey": chave_svc, "Authorization": f"Bearer {chave_svc}"}
     sel = ",".join(campos_chave)
+    # 02/12/2026 (tráfego do Supabase): antes de baixar as chaves da janela inteira (0,6 mi linhas/dia), confere pela
+    # CONTAGEM. Depois do upsert o banco contém todas as linhas extraídas; total do banco na janela = total extraído na
+    # janela ⇒ não há órfã. A 1ª rodada do dia (gravação COMPLETA) faz a varredura inteira, como antes.
+    if _MODO_GRAVACAO.get(tabela) == "INCREMENTAL":
+        try:
+            esperadas = sum(1 for r in linhas if d(de) <= str(r.get(campo_data) or "") <= d(ate))
+            if conta_janela(tabela, campo_data, de, ate, chave_svc) == esperadas:
+                return 0, None
+        except Exception as e:
+            log(f"  {tabela}: contagem da janela falhou ({type(e).__name__}) — varredura completa das chaves")
     # o que está hoje no cache DENTRO da janela
     existentes, off = [], 0
     while True:
@@ -1013,13 +1023,59 @@ def grava_tabela(tabela, linhas, chave, m):
         from gravacao_incremental import Espelho
     except ImportError:                      # máquina sem o módulo: grava tudo, como sempre
         return upsert(tabela, linhas, chave, m["conflito"])
-    esp = Espelho(tabela, m["conflito"].split(","))
-    p = esp.plano(linhas)
+    # 02/12/2026 (tráfego do Supabase): linha que não mudou mantém o updated_at de antes, inclusive na gravação COMPLETA
+    # do dia — senão às 09h as 22 mil notas ganhavam carimbo novo e o "delta" de cada navegador virava a base inteira.
+    esp = Espelho(tabela, m["conflito"].split(","), carimbo="updated_at")
+    semente = carimbos_do_banco(tabela, m["conflito"].split(","), chave) if esp.precisa_semente() else None
+    p = esp.plano(linhas, carimbos_banco=semente)
+    _MODO_GRAVACAO[tabela] = p["modo"]
     if p["gravar"]:
         upsert(tabela, p["gravar"], chave, m["conflito"])
     esp.confirma()
-    log("  " + Espelho.resumo(tabela, p))
+    log("  " + Espelho.resumo(tabela, p) + f" · carimbo mantido em {getattr(esp, 'preservados', 0):,}"
+        + (" (semeado do banco)" if semente is not None else ""))
     return len(linhas)
+
+
+_MODO_GRAVACAO = {}          # tabela → COMPLETA | INCREMENTAL (rodada atual); a varredura de órfãs usa
+
+
+def _get_gzip(url, cab, rng=None, timeout=60):
+    """GET no PostgREST pedindo resposta compactada (tráfego do Supabase); devolve (json, headers)."""
+    import urllib.request, gzip as _gz
+    h = {**cab, "Accept-Encoding": "gzip"}
+    if rng:
+        h["Range"] = rng
+    with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=timeout) as r:
+        b = r.read()
+        if r.headers.get("Content-Encoding") == "gzip":
+            b = _gz.decompress(b)
+        return json.loads(b), r.headers
+
+
+def carimbos_do_banco(tabela, campos_chave, chave_svc):
+    """Semente do carimbo preservado (1 vez por tabela): chave → updated_at como está hoje no banco. Só chaves + carimbo."""
+    cab = {"apikey": chave_svc, "Authorization": f"Bearer {chave_svc}"}
+    sel, out, off = ",".join(campos_chave + ["updated_at"]), {}, 0
+    while True:
+        pag, _ = _get_gzip(f"{SUPABASE_URL}/rest/v1/{tabela}?select={sel}&order={','.join(campos_chave)}",
+                           cab, f"{off}-{off+999}")
+        for r in pag:
+            out["|".join(str(r.get(c)) for c in campos_chave)] = r["updated_at"]
+        off += 1000
+        if len(pag) < 1000:
+            return out
+
+
+def conta_janela(tabela, campo_data, de, ate, chave_svc):
+    """Total de linhas da tabela dentro da janela — só o número (HEAD + count), sem baixar linha nenhuma."""
+    import urllib.request
+    cab = {"apikey": chave_svc, "Authorization": f"Bearer {chave_svc}", "Prefer": "count=exact", "Range": "0-0"}
+    req = urllib.request.Request(f"{SUPABASE_URL}/rest/v1/{tabela}?select={campo_data}"
+                                 f"&{campo_data}=gte.{d(de)}&{campo_data}=lte.{d(ate)}", headers=cab, method="HEAD")
+    with urllib.request.urlopen(req, timeout=60) as r:
+        cr = r.headers.get("Content-Range") or ""
+    return int(cr.split("/")[-1]) if cr.split("/")[-1].isdigit() else None
 
 
 def upsert(tabela, linhas, chave, conflito, lote=500):
