@@ -1068,6 +1068,16 @@ function pintarAging(){
     if(_agSel) $('agDet').scrollIntoView({behavior:'smooth', block:'start'}); });
   pintarAgingDet();
 }
+/* colunas do plano de ação na lista da seleção do aging (04/12/2026) — mesma leitura da fila, sem edição */
+const AG_COL = {
+  du: r => r.dias_sem_entrega == null ? '—' : `<span class="et ${clsFx(r)}" title="Dias úteis desde a emissão (sem sábado, domingo e feriados nacionais e de Camaçari)">${r.dias_sem_entrega} d.u.</span>`,
+  just: r => { if(!JUST.ok) return indisp('005_justificativa_logistica.sql');
+    const j = JUST.porNF[chNF(r)];
+    if(!j || !j.justificativa) return `<span class="q" style="color:var(--cinza)">${escA(SEM_JUST)}</span>`;
+    return `<div class="just" data-ch="${escA(chNF(r))}"><b style="font-size:12px">${escA(rotJust(r))}</b>` +
+      (j.complemento ? `<span style="font-size:11px;color:var(--cinza)">${escA(j.complemento)}</span>` : '') + celConfProt(r, j) +
+      `<div class="rodape"><span class="quem">${quemTxt(j)}</span><button type="button" class="bhist" title="Quem incluiu, alterou ou excluiu — antes e depois">histórico</button></div></div>`; }
+};
 function agFiltraSel(){ if(!_agSel) return [];
   return _agLinhas.filter(o => (_agSel.m === '*' || o.mot === _agSel.m) && (_agSel.k === '*' || o.fx === _agSel.k)); }
 function pintarAgingDet(){
@@ -1080,12 +1090,17 @@ function pintarAgingDet(){
     `clique de novo na linha ou no valor para fechar</span></span><button class="bt" id="bXlsAgSel" title="Exporta só as notas desta seleção">Exportar seleção (Excel)</button></h2>` +
     `<div class="corpo" style="overflow-x:auto"><table class="tbl"><thead><tr>` +
     `<th>NF</th><th>Emissão</th><th class="esq">Cliente</th><th>UF</th><th class="esq">Transportadora</th><th>Valor</th><th>Saldo em aberto</th>` +
-    `<th>Vencimento</th><th>Dias vencidos</th><th class="esq">Responsável</th></tr></thead><tbody>` +
+    `<th>Vencimento</th><th>Dias vencidos</th><th>Dias úteis</th><th class="esq">Status roteirização</th><th class="esq">Protocolo</th>` +
+    `<th class="esq">Status</th><th class="esq">Justificativa</th><th class="esq">Responsável</th></tr></thead><tbody>` +
     sel.sort((a, b) => (b.v - a.v)).map(({x}) => { const dv = x.vencimento_real ? -diasAte(String(x.vencimento_real).slice(0,10)) : null;
       return `<tr><td>${escA(x.nf)}</td><td>${F.data(x.emissao)}</td><td class="esq">${escA(x.cliente_nome || '—')}</td><td>${escA(x.uf || '')}</td>` +
         `<td class="esq">${escA(x.transportadora || '—')}</td><td>${F.moeda(x.valor_faturado)}</td><td>${F.moeda(x.saldo_aberto)}</td>` +
         `<td>${x.vencimento_real ? F.data(x.vencimento_real) : '—'}</td><td>${dv == null ? '—' : dv < 0 ? `vence em ${-dv} d` : `${dv} d`}</td>` +
+        // Silvio 04/12/2026: as colunas do plano de ação da FILA DE AÇÃO também aqui (só leitura — editar continua na fila)
+        `<td>${AG_COL.du(x)}</td><td class="esq">${celRot(x)}</td><td class="esq">${celProt(x)}</td><td class="esq">${celStatus(x)}</td>` +
+        `<td class="esq">${AG_COL.just(x)}</td>` +
         `<td class="esq">${escA(respEf(x) || '—')}</td></tr>`; }).join('') + `</tbody></table></div>`;
+  box.querySelectorAll('.just[data-ch] .bhist').forEach(b => b.onclick = () => abrirHistorico(b.closest('.just').dataset.ch));
   $('bXlsAgSel').onclick = () => exportarAging(sel, `${_agSel.m === '*' ? 'todos os motivos' : _agSel.m} · ${fx}`);
 }
 function exportarAging(lista, selecao){
