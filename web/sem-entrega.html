@@ -44,6 +44,8 @@
   .just .cprot.alerta{background:#FCE9E9;color:var(--vinho);font-weight:600}
   .just .cprot.info{background:#EEF1F6;color:var(--cinza)}
   .just .cprot.ok{background:#E6F4EE;color:#14603F}
+  .stdesde{white-space:nowrap}
+  .stdesde.acima{color:var(--vinho);font-weight:700}
   #justFundo{position:fixed;inset:0;background:rgba(18,18,20,.55);display:none;align-items:flex-start;justify-content:center;z-index:200;padding:6vh 12px}
   #justFundo.aberto{display:flex}
   #justCaixa{background:#fff;border-radius:12px;max-width:560px;width:100%;max-height:84vh;overflow:auto;box-shadow:0 18px 50px rgba(0,0,0,.3)}
@@ -223,6 +225,10 @@
   <div class="campo"><label>NF</label><input id="fNF" inputmode="numeric" placeholder="nº da nota…" style="width:130px" title="Número da NF, com ou sem zeros; aceita o início do número. Com NF digitada, vale qualquer competência."></div>
   <div class="campo" style="min-width:230px"><label>Cliente</label><input id="fCli" placeholder="parte do nome…"></div>
   <div class="campo"><label>Justificativa</label><select id="fJust"><option value="">Todas</option></select></div>
+  <div class="campo"><label>No status há</label><select id="fStT" title="Dias úteis desde que a nota entrou na justificativa atual do plano de ação">
+    <option value="">Todos</option><option value="0-3">até 3 dias úteis</option><option value="4-7">4 a 7 dias úteis</option>
+    <option value="8-10">8 a 10 dias úteis</option><option value="11-35">11 a 35 dias úteis</option><option value="36-">acima de 35 dias úteis</option>
+    <option value="__regua">acima da régua da cobrança THOR</option></select></div>
   <div class="acoes"><button class="bt pri" id="bAplicar">Aplicar</button><button class="bt" id="bXls">Exportar Excel</button><button class="bt" id="bXlsHist" title="Todas as inclusões, alterações e exclusões do plano de ação (justificativa, observações e anexos), com antes e depois">Exportar histórico</button></div>
 </div>
 <main>
@@ -434,6 +440,34 @@ function celConfProt(r, j){
     return `<div class="cprot info">consta no ${escA(c.protocolo)} de ${dp}, enviado só ao Fiscal (antes de a Logística receber os protocolos)</div>`;
   return `<div class="cprot ok">✓ conferido: não consta em protocolo on-line</div>`;
 }
+/* 035 (Silvio 04/12/2026): NO STATUS DESDE — dia em que a nota entrou na justificativa ATUAL + dias úteis desde então.
+   A data é gravada pelo BANCO na própria linha do plano (coluna status_desde, gatilho da 035) — nada do histórico é baixado.
+   Trocar só responsável / prazo / observação não reinicia; a padronização de 27/11 (só troca de nome) também não;
+   AGENDAMENTO = AG.EXPEDIÇÃO. Dias úteis = mesmo calendário da coluna "Dias úteis" (diasUteisDesde).
+   RÉGUA da cobrança THOR de quarta (sessão de alertas, 04/12/2026): tempo NO STATUS acima do limite. Mesma régua do banco:
+   view dash_justificativa_status (dias_uteis_no_status). */
+const REGUA_STATUS = {EM_ROTA_ENTREGA:35, AG_CANCELAMENTO:7, AG_TRAT_COMERCIAL:10, AG_TRAT_FINANCEIRA:10, FAT_TRANSPORTADOR:3};
+const stDesde = r => { const j = JUST.porNF[chNF(r)]; return j && j.justificativa && j.status_desde ? j.status_desde : null; };
+const stDu = r => { const d = stDesde(r); return d ? diasUteisDesde(isoLocal(d).slice(0, 10)) : null; };
+const stAcima = r => { const lim = REGUA_STATUS[(JUST.porNF[chNF(r)] || {}).justificativa], n = stDu(r);
+  return lim != null && n != null && n > lim; };
+function celStDesde(r){
+  const j = JUST.ok ? JUST.porNF[chNF(r)] : null;
+  if(!j || !j.justificativa) return '<span class="stdesde"></span>';
+  if(!('status_desde' in j)) return `<span class="stdesde">${indisp('035_justificativa_status_desde.sql')}</span>`;
+  if(!j.status_desde) return '<span class="stdesde">—</span>';
+  const n = stDu(r), lim = REGUA_STATUS[j.justificativa], ac = stAcima(r), p = isoLocal(j.status_desde);
+  const tit = `Nesta justificativa desde ${dtHora(j.status_desde)} — ${n} ${n === 1 ? 'dia útil' : 'dias úteis'} ` +
+    `(sem sábado, domingo e feriados nacionais e de Camaçari). Trocar só responsável, prazo ou observação não reinicia a contagem.` +
+    (lim != null ? `\nCobrança THOR de quarta: acima de ${lim} dias úteis neste status` + (ac ? ' — ACIMA DA RÉGUA' : '') : '');
+  return `<span class="stdesde${ac ? ' acima' : ''}" title="${escA(tit)}">${p.slice(8, 10)}/${p.slice(5, 7)} · ${n} d.ú.${ac ? ' ⚠' : ''}</span>`;
+}
+const casaStT = (ft, x) => {
+  if(!ft) return true;
+  if(ft === '__regua') return stAcima(x);
+  const n = stDu(x); if(n == null) return false;
+  const [de, ate] = ft.split('-'); return n >= +de && (ate === '' || n <= +ate);
+};
 /* 028: cadastro da lista pela coordenadora / gerente de Logística (RPC com trava no banco) */
 function fecharJustCad(){ const f = document.getElementById('justFundo'); if(f) f.classList.remove('aberto'); }
 function abrirJustCad(){
@@ -748,6 +782,7 @@ async function salvarPlano(ch, origem){
   atualizaDlResp();
   const reg = CACHE.nfs.find(x => chNF(x) === ch), st = tr.querySelector('.stl');   // status da linha acompanha o prazo salvo
   if(reg && st) st.outerHTML = celStatus(reg);
+  const sd = tr.querySelector('.stdesde'); if(reg && sd) sd.outerHTML = celStDesde(reg);   // 035: nova justificativa = nova data
   pintarLadoJust(); pintarLadoPrazo(); pintarPlanoStatus();
 }
 
@@ -918,6 +953,7 @@ const COLS = [
   {k:'_prot', t:'Protocolo',     esq:true, html:celProt, grupo:'Plano de ação'},
   {k:'_stord', t:'Status',       esq:true, html:celStatus, grupo:'Plano de ação'},
   {k:'_just', t:'Justificativa', esq:true, html:celJust, grupo:'Plano de ação'},
+  {k:'_stdu', t:'No status desde', esq:true, html:celStDesde, grupo:'Plano de ação'},
   {k:'_resp', t:'Responsável',   esq:true, html:celResp, grupo:'Plano de ação'},
   {k:'_prazo',t:'Prazo',         esq:true, html:celPrazo,grupo:'Plano de ação'},
   {k:'_obs',  t:'Observações',   esq:true, html:celObs,  grupo:'Plano de ação'},
@@ -933,8 +969,8 @@ const casaJust = (fj, x) => {
 };
 function filtrar(){
   const fx = $('fFaixa').value, uf = $('fUf').value, tr = $('fTr').value,
-        cli = $('fCli').value.trim().toLowerCase(), nf = termoNF(), fj = $('fJust').value;
-  return CACHE.nfs.filter(x => x.faixa_entrega && casaJust(fj, x) && x.status !== 'CANCELADA' && dentroPeriodo(x) && casaNF(nf, x.nf) &&
+        cli = $('fCli').value.trim().toLowerCase(), nf = termoNF(), fj = $('fJust').value, ft = $('fStT').value;
+  return CACHE.nfs.filter(x => x.faixa_entrega && casaJust(fj, x) && casaStT(ft, x) && x.status !== 'CANCELADA' && dentroPeriodo(x) && casaNF(nf, x.nf) &&
     (!fx || fxDe(x) === fx) && (!uf || x.uf === uf) &&
     (!tr || (x.transportadora||'—') === tr) &&
     (!cli || (x.cliente_nome||'').toLowerCase().includes(cli)));
@@ -975,7 +1011,7 @@ function pintar(){
   $('tSub').textContent = `${F.int(l.length)} notas · ${F.curto(totSaldo)} em aberto`;
   _nFila = l.length; _vFila = totSaldo; pintarDica();
   l.forEach(x => { const j = JUST.porNF[chNF(x)] || {};      // permite ordenar pelas colunas do plano
-    x._just = rotJust(x); x._resp = respEf(x); x._prazo = j.prazo || ''; x._stord = ordStatus(x); x._rot = ordRot(x); x._prot = ordProt(x); });
+    x._just = rotJust(x); x._stdu = stDu(x); x._resp = respEf(x); x._prazo = j.prazo || ''; x._stord = ordStatus(x); x._rot = ordRot(x); x._prot = ordProt(x); });
   TAB ? TAB.dados(l) : (TAB = new Tabela({alvo:'tabela', colunas:COLS, linhas:l, ordem:'dias_sem_entrega', porPagina:40,
     aoClicar:r => selAlterna('cliente', r.cliente_nome||'—'), aoPintar:ligarJust}));
   const cli = {}; filtraSel(base,'cliente').forEach(x => cli[x.cliente_nome||'—'] = (cli[x.cliente_nome||'—']||0)+1);
@@ -1614,6 +1650,9 @@ iniciarPagina(async () => {
      {t:'MOTIVO DO ALERTA',w:44,val:r => 'romaneio' in r ? alertaRot(r).motivo : ''},
      {t:'ROMANEIO',w:12,val:r => r.romaneio ? r.romaneio + (r.romaneio_origem ? ' (' + r.romaneio_origem + ')' : '') : ''},
      {t:'PLANO DE AÇÃO · JUSTIFICATIVA',w:44,val:r => temJust(r) ? rotJust(r) : ''},
+     {t:'NO STATUS DESDE',w:17,val:r => isoLocal(stDesde(r))},
+     {t:'DIAS ÚTEIS NO STATUS',w:18,tipo:'n',val:r => stDu(r)},
+     {t:'ACIMA DA RÉGUA THOR',w:18,val:r => stDesde(r) ? (stAcima(r) ? 'sim' : 'não') : ''},
      {t:'CONFERÊNCIA NO PROTOCOLO',w:44,val:r => { const j = JUST.porNF[chNF(r)]; const h = celConfProt(r, j); return h ? h.replace(/<[^>]+>/g, '') : ''; }},
      {t:'RESPONSÁVEL',w:28,val:r => JUST.ok && JUST.v008 ? respEf(r) : ''},
      {t:'RESPONSÁVEL DEFINIDO?',w:20,val:r => JUST.ok && JUST.v008 ? (respInformado(r) ? 'informado' : 'padrão (responsável geral)') : ''},
