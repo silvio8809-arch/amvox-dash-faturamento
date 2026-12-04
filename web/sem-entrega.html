@@ -1109,7 +1109,12 @@ function exportarAging(lista, selecao){
     const dv = x.vencimento_real ? -diasAte(String(x.vencimento_real).slice(0,10)) : null;
     return {mot:o.mot, just:rotJust(x), comp:j.complemento || '', fx:AG_FX.find(c => c.k === o.fx).rot, dv, nf:x.nf, serie:x.serie, filial:x.filial,
             emissao:x.emissao, cliente:x.cliente_nome, uf:x.uf, tr:x.transportadora, valor:x.valor_faturado, saldo:x.saldo_aberto,
-            venc:x.vencimento_real, resp:respEf(x)}; });
+            venc:x.vencimento_real, resp:respEf(x),
+            // 04/12/2026: as colunas do plano de ação que a lista da seleção mostra (mesmos textos do Excel da Fila)
+            du:x.dias_sem_entrega, rot:'romaneio' in x ? txtRot(x) : '', prot:(protDe(x) || {}).protocolo || '',
+            protSt:PROT.ok ? txtProt(x) : '', stPlano:JUST.ok && JUST.v008 ? (ST_POR_K[statusLinha(x)] || {}).rot || '' : '',
+            conf:(h => h ? h.replace(/<[^>]+>/g, '') : '')(celConfProt(x, j.justificativa ? j : null)),
+            quem:j.usuario ? `${j.usuario} · ${dtHora(j.updated_at)}` : ''}; });
   exportarXLSX(`AMVOX_AGING_SEM_ENTREGA_${selecao ? 'SELECAO_' : ''}${hojeArq()}.xlsx`,
     'Notas sem data de entrega — aging por motivo' + (selecao ? ' · seleção' : ''),
     (selecao ? `Seleção: ${selecao} · ` : 'Base inteira do aging · ') +
@@ -1117,7 +1122,10 @@ function exportarAging(lista, selecao){
     [{t:'MOTIVO',k:'mot',w:48},{t:'JUSTIFICATIVA',k:'just',w:32},{t:'COMPLEMENTO',k:'comp',w:34},{t:'FAIXA',k:'fx',w:16},
      {t:'DIAS VENCIDOS',k:'dv',w:13},{t:'FILIAL',k:'filial',w:9},{t:'NF',k:'nf',w:12},{t:'SÉRIE',k:'serie',w:7},{t:'EMISSÃO',k:'emissao',w:12},
      {t:'CLIENTE',k:'cliente',w:36},{t:'UF',k:'uf',w:6},{t:'TRANSPORTADORA',k:'tr',w:28},{t:'VALOR ORIGINAL',k:'valor',w:16,tipo:'n'},
-     {t:'SALDO EM ABERTO',k:'saldo',w:16,tipo:'n'},{t:'VENCIMENTO',k:'venc',w:13},{t:'RESPONSÁVEL',k:'resp',w:24}], linhas);
+     {t:'SALDO EM ABERTO',k:'saldo',w:16,tipo:'n'},{t:'VENCIMENTO',k:'venc',w:13},
+     {t:'DIAS ÚTEIS SEM ENTREGA',k:'du',w:14,tipo:'n'},{t:'STATUS ROTEIRIZAÇÃO',k:'rot',w:40},{t:'PROTOCOLO',k:'prot',w:16},
+     {t:'STATUS DO PROTOCOLO',k:'protSt',w:46},{t:'STATUS DO PLANO',k:'stPlano',w:20},{t:'CONFERÊNCIA NO PROTOCOLO',k:'conf',w:44},
+     {t:'CLASSIFICADO POR',k:'quem',w:36},{t:'RESPONSÁVEL',k:'resp',w:24}], linhas);
 }
 
 /* painel "Justificativa logística": saldo em aberto por motivo, com % sobre o saldo da fila inteira */
