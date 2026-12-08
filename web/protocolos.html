@@ -57,6 +57,7 @@
     <div class="cards" id="cardsAp"></div>
     <div class="painel"><h2>Notas aptas a liberar <span id="apSub">autorizadas e ainda sem protocolo · só Controladoria e Faturamento veem</span></h2>
       <div class="corpo" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding-bottom:0">
+        <label class="nota" title="Período de EMISSÃO das notas do quadro (aptas, retidas e na fila). Com uma NF digitada no filtro do topo, vale a NF.">Emissão: <select id="fPerAp"><option value="30" selected>últimos 30 dias</option><option value="60">últimos 60 dias</option><option value="90">últimos 90 dias</option><option value="+90">mais de 90 dias</option><option value="">todas</option></select></label>
         <button class="bt" id="bAtuAp" title="Relê as notas autorizadas no TOTVS agora, sem esperar a próxima carga do dash (que é de hora em hora)">↻ Atualizar aptas agora</button>
         <span class="nota" id="atuMsg"></span>
         <button class="bt" id="bTodas">Marcar / desmarcar todas as aptas</button>
@@ -157,7 +158,9 @@ function ondeNF(x){
     if(t) return `<span class="al">RETIDA manualmente por ${esc(quem(t.por))} em ${fHora(t.em)} — ${esc(t.motivo || 'sem motivo')}. Use "Liberar" no quadro de aptas.</span>`;
     if(a && a.situacao === 'APTA') return `<span class="am">APTA a liberar — entra no próximo protocolo${a.motivo ? ' · ' + esc(a.motivo) : ''}.</span>`;
     if(a) return `<span class="al">${a.situacao === 'SEGURADA' ? 'SEGURADA (erro de emissão)' : BONIF_SIT[a.situacao] ? BONIF_SIT[a.situacao].toUpperCase() : 'RETIDA'}: ${esc(a.motivo || 'sem motivo')}.</span>`;
-    return '<span class="am">Fora do quadro de aptas: ainda sem DANFE autorizada, fora do universo do protocolo (devolução, remessa, transferência) ou emitida depois da última atualização do quadro — use "↻ Atualizar aptas agora".</span>';
+    if(String(x.emissao || '') && String(x.emissao).slice(0, 10) < '2026-10-06')
+      return '<span class="am">Emitida antes do início do protocolo on-line (06/10/2026) — fora do quadro de aptas.</span>';
+    return '<span class="am">Fora do quadro de aptas: ainda sem DANFE autorizada, fora do universo do protocolo (devolução, transferência, pós-venda) ou emitida depois da última atualização do quadro — use "↻ Atualizar aptas agora".</span>';
   }
   return '<span class="am">Ainda não liberada para expedição pelo Faturamento.</span>';
 }
@@ -343,16 +346,28 @@ async function carregaEmissor(){
       if(x.motivo && !viv.has(k)) x.motivo = null; else if(!x.motivo && viv.has(k)) x.motivo = viv.get(k); }); }
   MARC = new Set([...MARC].filter(k => APTAS.some(x => chN(x) === k && x.situacao === 'APTA' && !x.pedido)));
 }
+/* PERÍODO DE EMISSÃO do quadro (Silvio 08/12/2026, caso Le Biscuit 283654 — emitida 19/11, retida, liberada em 08/12): o quadro
+   traz toda autorizada sem protocolo desde 06/10/2026; aqui o usuário escolhe o período (30/60/90/+90 dias ou todas).
+   NF digitada no topo ignora o período (a busca pela nota sempre acha). */
+function noPeriodoAp(x){
+  const v = $('fPerAp') ? $('fPerAp').value : '';
+  if(!v || termoNF()) return true;
+  const e = String(x.emissao || '').slice(0, 10); if(!e) return true;
+  const dias = Math.floor((Date.now() - new Date(e + 'T12:00:00').getTime()) / 864e5);
+  return v === '+90' ? dias > 90 : dias <= +v;
+}
 function pintaEmissor(){
-  const ap = APTAS.filter(x => x.situacao === 'APTA' && !x.pedido), ret = APTAS.filter(x => x.situacao === 'RETIDA' || x.situacao === 'SEGURADA' || ehBonif(x)), fila = APTAS.filter(x => x.pedido);
+  const APT = APTAS.filter(noPeriodoAp), foraPer = APTAS.length - APT.length;
+  const ap = APT.filter(x => x.situacao === 'APTA' && !x.pedido), ret = APT.filter(x => x.situacao === 'RETIDA' || x.situacao === 'SEGURADA' || ehBonif(x)), fila = APT.filter(x => x.pedido);
   const nSeg = ret.filter(x => x.situacao === 'SEGURADA').length;   // SEGURADA = erro de emissão marcado no app Redes (migração 017)
-  const nBv = ret.filter(ehBonif).length;                            // venda c/ bonificação pendente/reprovada (027)
-  const tot = APTAS.reduce((s, x) => s + x.valor, 0) || 1, sm = l => l.reduce((s, x) => s + x.valor, 0);
+  const nBv = ret.filter(ehBonif).length;
+  const nMan = ret.filter(x => x.retencao && !ehBonif(x) && x.situacao !== 'SEGURADA').length;   // retenção manual (08/12/2026)                            // venda c/ bonificação pendente/reprovada (027)
+  const tot = APT.reduce((s, x) => s + x.valor, 0) || 1, sm = l => l.reduce((s, x) => s + x.valor, 0);
   kpis('cardsAp', [
     {titulo:'Aptas a liberar', valor:F.int(ap.length), nota:`${F.curto(sm(ap))} · ${F.pct(100 * sm(ap) / tot)}`
        + (ap.filter(x => x.motivo && !x.retencao).length ? ` · ⚠️ ${F.int(ap.filter(x => x.motivo && !x.retencao).length)} com alerta (bonif. sem fat.)` : '')},
     {titulo:'Retidas e seguradas', valor:F.int(ret.length), alerta:ret.length > 0, nota:`${F.curto(sm(ret))} · ${F.pct(100 * sm(ret) / tot)}`
-       + (ret.length ? ` · ${F.int(ret.length - nSeg - nBv)} bonif. retida(s) · ${F.int(nBv)} venda c/ bonif. pendente · ${F.int(nSeg)} erro de emissão` : '')},
+       + (ret.length ? ` · ${F.int(nMan)} retida(s) manual · ${F.int(ret.length - nSeg - nBv - nMan)} bonif. retida(s) · ${F.int(nBv)} venda c/ bonif. pendente/reprovada · ${F.int(nSeg)} erro de emissão` : '')},
     {titulo:'Em pedido na fila', valor:F.int(fila.length), nota:`${F.curto(sm(fila))} · ${F.pct(100 * sm(fila) / tot)}`},
     {titulo:'Selecionadas', valor:F.int(MARC.size), nota:F.curto(sm(APTAS.filter(x => MARC.has(chN(x)))))},
   ]);
@@ -360,9 +375,9 @@ function pintaEmissor(){
   // filtros do topo (NF / parte do nome do cliente) valem também para as aptas (Silvio 22/10/2026)
   const nfF = termoNF(), cliF = $('fCli').value.trim().toLowerCase();
   const fil = l => l.filter(x => (!nfF || casaNF(nfF, x.doc)) && (!cliF || (x.cliente || '').toLowerCase().includes(cliF)));
-  const lv = fil(CARD_AP === 'RET' ? ret : CARD_AP === 'FILA' ? fila : CARD_AP === 'SEL' ? APTAS.filter(x => MARC.has(chN(x))) : APTAS);
+  const lv = fil(CARD_AP === 'RET' ? ret : CARD_AP === 'FILA' ? fila : CARD_AP === 'SEL' ? APTAS.filter(x => MARC.has(chN(x))) : APT);
   const at = APTAS[0] && APTAS[0].atualizado_em;
-  $('apSub').innerHTML = `${(nfF || cliF) ? `<b>filtro: ${esc([nfF && 'NF ' + nfF, cliF && '“' + cliF + '”'].filter(Boolean).join(' · '))}</b> · ` : ''}${F.int(lv.length)} nota(s) · ${F.moeda(sm(lv))}${nSuf(lv) ? ` · <b class="cli-suf">${F.int(nSuf(lv))} SUFRAMA</b>` : ''} · atualizado ${at ? fHora(at) : '—'} (a cada carga do dash ou pelo botão ↻) · só Controladoria e Faturamento veem`;
+  $('apSub').innerHTML = `${(nfF || cliF) ? `<b>filtro: ${esc([nfF && 'NF ' + nfF, cliF && '“' + cliF + '”'].filter(Boolean).join(' · '))}</b> · ` : ''}${F.int(lv.length)} nota(s) · ${F.moeda(sm(lv))}${nSuf(lv) ? ` · <b class="cli-suf">${F.int(nSuf(lv))} SUFRAMA</b>` : ''} · atualizado ${at ? fHora(at) : '—'} (a cada carga do dash ou pelo botão ↻)${foraPer ? ` · <b style="color:#B45309">${F.int(foraPer)} nota(s) fora do período de emissão escolhido</b>` : ''} · só Controladoria e Faturamento veem`;
   const cols = [
     {k:'_sel', t:'✓', html:x => x.situacao === 'APTA' && !x.pedido
        ? `<input type="checkbox" data-k="${esc(chN(x))}" ${MARC.has(chN(x)) ? 'checked' : ''}>` : ''},
@@ -572,7 +587,7 @@ iniciarPagina(async () => {
   if(!PROTS.length && !EMISSOR){ $('tabela').innerHTML = '<div class="vazio">A central de protocolos ainda não foi liberada para o seu acesso.</div>'; return; }
   if(EMISSOR){ $('blocoEmissor').style.display = ''; $('bAtuAp').onclick = pedirAptas;   // ligado já: o botão aparece antes do quadro carregar
     await carregaEmissor(); pintaEmissor(); pintaAtuAptas();
-    $('bGerar').onclick = gerar; $('bXlsSel').onclick = exportarSelecionadas; $('fQuando').onchange = () => { $('fHora').style.display = $('fQuando').value === 'H' ? '' : 'none'; };
+    $('bGerar').onclick = gerar; $('bXlsSel').onclick = exportarSelecionadas; $('fPerAp').onchange = () => { CARD_AP = ''; pintaEmissor(); }; $('fQuando').onchange = () => { $('fHora').style.display = $('fQuando').value === 'H' ? '' : 'none'; };
     window.telaOcupada = () => MARC.size > 0 || RASC_MOD; }
   /* faixa de homologação retirada em 04/11/2026 (Silvio): envio à Logística ativo desde 04/11 */
   const aplicar = () => { pintar(); if(EMISSOR) pintaEmissor(); consultaNF(); };   // filtro vale para protocolos E aptas + consulta da nota
