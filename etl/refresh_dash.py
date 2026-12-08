@@ -43,7 +43,7 @@ MIGRACOES = RAIZ / "db/migrations"
 ESPEC = RAIZ / "docs/ESPECIFICACAO_DASH_TV.md"
 # Versão da especificação que ESTE código implementa. Mudou regra aprovada → sobe aqui E no
 # documento (linha "**Versão X.Y**"). Se divergirem, o resumo da rodada avisa (não bloqueia).
-ESPEC_VERSAO = "1.61"
+ESPEC_VERSAO = "1.62"
 
 # MANIFESTO — tudo o que a carga grava. Tabela nova no cache = uma linha aqui + migração em
 # db/migrations/ + montagem no main(). A rotina agendada só roda este arquivo: ela passa a
@@ -1352,8 +1352,25 @@ def main():
            f"da rodada)" if n > 1 else ""))
     resumo(gravados)
     justificativa_entrega_auto()
+    justificativa_expedicao_auto()
     aptas_protocolo()
     return 0
+
+
+def justificativa_expedicao_auto():
+    """Fila sem entrega (Silvio 04/12/2026, migração 033 — cenário 2): nota SEM justificativa, com previsão de entrega do romaneio
+    FRUSTRADA e protocolo ACEITO pela LOG, emitida a partir de 01/07/2026 → AG.EXPEDIÇÃO automático (com rastro). A regra roda no
+    banco e só troca com prot_parametro JUST_AUTO_AG_EXPEDICAO = SIM. Função ainda não criada (033 não rodada) = ignora, sem erro."""
+    try:
+        chave = chave_service()
+        req = urllib.request.Request(f"{SUPABASE_URL}/rest/v1/rpc/dash_just_expedicao_auto", data=b"{}", method="POST",
+                                     headers={"apikey": chave, "Authorization": f"Bearer {chave}",
+                                              "Content-Type": "application/json"})
+        n = json.load(urllib.request.urlopen(req, timeout=60))
+        if n:
+            log(f"justificativas automáticas AG.EXPEDIÇÃO (previsão frustrada + protocolo aceito): {n}")
+    except Exception as e:
+        log(f"justificativa → AG.EXPEDIÇÃO automática: não rodou ({e})")
 
 
 def justificativa_entrega_auto():

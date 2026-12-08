@@ -1,6 +1,6 @@
 # Especificação — Dashboard TV Faturamento & Logística (AMVOX)
 
-**Versão 1.61** · 02/12/2026 · Dono das definições: Silvio Amaral (Controladoria) · Mantido por: Claude
+**Versão 1.62** · 08/12/2026 · Dono das definições: Silvio Amaral (Controladoria) · Mantido por: Claude
 
 > Documento de consulta e de validação. Descreve **o que cada número do painel significa e como é
 > calculado**. Toda definição nova aprovada pelo Silvio gera uma nova versão deste documento, com a
@@ -143,7 +143,7 @@ data de entrega continua "em trânsito"; a devolução aparece na coluna *Devolu
 - Na fila, a seção **Plano de ação** tem três campos por nota (Silvio 01/10/2026):
   - **Justificativa** — **só a lista suspensa padronizada** (Silvio 27/11/2026, migração 028): **AG.EXPEDIÇÃO ·
     AG.CANCELAMENTO · AG.TRATATIVA COMERCIAL · AG.TRATATIVA FINANCEIRA · EM ROTA DE ENTREGA · ENTREGA REALIZADA ·
-    FATURAMENTO TRANSPORTADOR · NFS NÃO ENVIADA PARA LOGÍSTICA**. Não há mais texto livre no campo (o detalhe vai em
+    FATURAMENTO TRANSPORTADOR · NFS NÃO ENVIADA PARA LOGÍSTICA** + **AG.ROMANEIO** (incluída pelo Silvio em 04/12/2026). Não há mais texto livre no campo (o detalhe vai em
     Observações). Na padronização, as 200 justificativas existentes foram convertidas pelo de-para aprovado (ex.: agendamento
     confirmado → AG.EXPEDIÇÃO; aguardando devolução/devolvida/tratativa → AG.TRATATIVA COMERCIAL; sinistro/avaria → FATURAMENTO
     TRANSPORTADOR; "outros" pelo texto do complemento) e o **texto cortado (motivo antigo + complemento) ficou no histórico**
@@ -161,6 +161,26 @@ data de entrega continua "em trânsito"; a devolução aparece na coluna *Devolu
       em protocolo**. Reclassificar = nova conferência. No primeiro caso, comunicado THOR ao time de Logística ("a NF X foi
       classificada como NÃO ENVIADA À LOG, mas consta no protocolo on-line Y, cujo aceite foi dado por … em …; favor rever a
       classificação") — liga pelo parâmetro `JUST_NAO_ENVIADA_COMUNICA`. O Excel leva a coluna CONFERÊNCIA NO PROTOCOLO.
+      **Desde 03/12/2026** a conferência olha **todos** os protocolos da nota (prevalece o que tem aceite) e a fila **reconfere a cada
+      rodada** as notas ainda sem aceite — a nota que entra num protocolo depois da classificação passa a "consta no PROT-…".
+      **Regra dos 4 dias (Silvio 04/12/2026):** o comunicado "rever a classificação" só sai se a nota tem **aceite** da LOG e se
+      passaram **4 dias corridos ou mais** entre a classificação e o aceite (`JUST_NAO_ENVIADA_DIAS_ACEITE`, padrão 4). Com a troca
+      automática ligada (acima), ele só sobra para a classificação feita ao menos 4 dias depois do aceite.
+    - 🔴 **AG.ROMANEIO × AG.EXPEDIÇÃO** (definições do Silvio, 04/12/2026 — valem para toda regra e alerta da fila):
+      **AG.ROMANEIO** = nota emitida e romaneio/programação de expedição **ainda não providenciado** · **AG.EXPEDIÇÃO** = **já existe
+      romaneio**. **Romaneio feito prova que a Logística tem a nota.** Na estreia, as 25 notas em AG.EXPEDIÇÃO sem romaneio
+      (R$ 2.555.268,58) foram trocadas uma única vez para AG.ROMANEIO, com o rastro "AUTOMÁTICO — sem romaneio (definição de 04/12)"
+      (não é regra permanente).
+    - **Trocas automáticas da justificativa** (todas com antes × depois no histórico imutável e "quem" = *AUTOMÁTICO …*):
+      - **NFS NÃO ENVIADA PARA LOGÍSTICA → AG.ROMANEIO ou AG.EXPEDIÇÃO** (04/12/2026, parâmetro `JUST_NAO_ENVIADA_AUTO_ROMANEIO` = SIM):
+        nota com essa justificativa que está em protocolo **enviado à LOG com aceite posterior à classificação** muda sozinha na
+        rodada da fila (15 min) — com romaneio → AG.EXPEDIÇÃO; sem romaneio → AG.ROMANEIO. Classificação feita **depois** do aceite
+        não troca (é decisão consciente da LOG); protocolo enviado só ao Fiscal não troca.
+      - **Sem justificativa + previsão de entrega frustrada → AG.EXPEDIÇÃO** (04/12/2026, migrações 033/034, parâmetro
+        `JUST_AUTO_AG_EXPEDICAO` = SIM): a previsão do romaneio já passou (régua da seção 7.1, "previsão superada") e a nota não
+        tem justificativa — o romaneio prova que a LOG tem a nota, então não se exige aceite. Emissão a partir de 01/07/2026.
+        Roda no banco depois de cada carga do ETL (função `dash_just_expedicao_auto`). Estreia: 9 notas, R$ 200.468,89.
+      - **AG.ROMANEIO que ganhou romaneio → AG.EXPEDIÇÃO** (migração 034, mesma função e mesmo parâmetro).
     - **Justificativa desatualizada → ENTREGA REALIZADA automática** (Silvio 27/11/2026, migração 030): se a nota já tem
       **data de entrega no TOTVS** e o dash a mostra **ENTREGUE** (origem Financeiro, GFE, título quitado ou remessa), qualquer
       justificativa diferente de ENTREGA REALIZADA — inclusive a nota ainda sem justificativa — passa sozinha para
@@ -173,6 +193,12 @@ data de entrega continua "em trânsito"; a devolução aparece na coluna *Devolu
       entrega, não cancelada) com essa justificativa e que **não consta** em protocolo enviado à LOG vai num alerta ao
       **Afonso**, com cópia ao Comercial e à Logística, com duas saídas: **(a) refaturar** (com chamado) ou **(b) chamado para
       cancelar a venda** e liberar o estoque (`.claude/scripts/alerta_nf_nao_enviada_log.py`; sem nota, não envia).
+      **Desde 04/12/2026 (parâmetro `THOR_NFS_NAO_ENVIADA_FISCAL` = SIM) é um comunicado ÚNICO ao Fiscal** — Para Mayara (Faturamento/
+      Fiscal), Cc Tailana e Alexandro — pedindo o envio da nota à Logística: nota classificada há **2 dias úteis ou mais**, **sem aceite
+      da LOG e sem romaneio**. Sai **só quando há nota nova** (as já cobradas ficam registradas) e, às quartas, com a lista inteira; com
+      ele ligado, a regra NFS NÃO ENVIADA do THOR de quarta não sai mais (sem cobrança dupla). Brecha fechada em 03/12/2026: o alerta
+      **confere cada nota ao vivo no protocolo** antes de montar o e-mail — com aceite da LOG = fora; em protocolo sem aceite = fica, com
+      a indicação "no protocolo X de dd/mm, sem aceite"; **falha na conferência = não envia**.
     - **THOR semanal por justificativa** (Silvio 01/12/2026 — quarta-feira 09h45, dia útil; `.claude/scripts/alerta_justificativas_semanal.py`,
       parâmetro `THOR_JUST_SEMANAL_ATIVO`): notas da fila (sem data de entrega, não canceladas) agrupadas pela justificativa, um
       comunicado por regra, uma vez por semana enquanto houver nota:
@@ -187,6 +213,14 @@ data de entrega continua "em trânsito"; a devolução aparece na coluna *Devolu
       Receber, Cc gerente Financeiro (não reconhecendo, falar com a coordenação de Logística) · **EM ROTA DE ENTREGA** → nada ·
       **ENTREGA REALIZADA sem data de entrega** → Ingrid e Clenio, Cc Lucas. Gerente e diretor da área em cópia (LOG = Clenio/Lucas;
       Comercial = Afonso/Eron). Destinatário **sem acesso ao Dash** → o comunicado leva o **Excel** das notas (sem dar acesso).
+      **Revisão de 04/12/2026 (no ar desde então; 1º envio quarta 09/12/2026):** a cobrança passa a olhar os **dias úteis no status**
+      (coluna "No status desde", abaixo — a mesma régua da tela) e só cobra a nota acima do limite: **FATURAMENTO TRANSPORTADOR > 3** ·
+      **AG.CANCELAMENTO > 7** · **AG.TRATATIVA COMERCIAL e FINANCEIRA > 10** (um comunicado só, ao Contas a Receber) · **EM ROTA DE
+      ENTREGA > 35** (novo → Ingrid). AG.EXPEDIÇÃO > 30 dias e ENTREGA REALIZADA sem data seguem. Quem é cobrado em FATURAMENTO
+      TRANSPORTADOR (com/sem boleto) e em AG.CANCELAMENTO (com/sem chamado) continua pela regra acima. **Cópia enxuta** = só gerentes
+      e diretores (Clenio e Lucas · Eron · gerente Financeiro, que leva o Contas a Receber em cópia). A regra NFS NÃO ENVIADA saiu da
+      quarta (vai no comunicado único ao Fiscal). **FATURAMENTO TRANSPORTADOR COM BOLETO está PAUSADO** pelo Silvio (nem o Contas a
+      Receber nem o Clenio recebem essa parte) — só volta com ordem dele. O "prazo sugerido" do texto é só recomendação de prioridade.
   - **Responsável** — nome da pessoa que a Logística indica para realizar a ação (texto livre; a tela sugere
     os nomes já usados).
     **Padrão: Ingride Soares**, responsável geral da Logística (Silvio 05/10/2026): toda nota sem responsável informado é dela —
@@ -195,6 +229,19 @@ data de entrega continua "em trânsito"; a devolução aparece na coluna *Devolu
   - **Prazo** — data até a qual o responsável deve realizar a ação. A tela marca *vencido há N dias*, *vence
 - **Protocolo** (Silvio 30/11/2026, migração 031) — coluna logo depois de *Status roteirização*: número e data do **protocolo de liberação para expedição** mais recente da nota (seção 15-A) e o **status** dele: *Aceito pela LOG* (quem e quando) · *Aguardando aceite da LOG* · *Aceite parcial — reimpressão pendente* · *Reimpressão enviada — aguardando LOG* · *Enviado só ao Fiscal (antes de 04/11)*. Nota sem protocolo: *Sem protocolo* (NF-mãe de venda à ordem: *expede pela remessa*); para Controladoria e Faturamento, a situação do quadro de aptas (apta, retida com o motivo, segurada, venda com bonificação pendente/reprovada) — a Logística não vê essa parte, como na aba Protocolos. Lida uma vez por carga da tela, só para as notas da fila (função `prot_status_nf`). Excel: PROTOCOLO e STATUS DO PROTOCOLO.
   - **THOR semanal** (segunda, 09h15; terça se a segunda não for dia útil): notas da fila com protocolo **aceito pela LOG há mais de 20 dias** e **sem roteirização** (nenhum romaneio) → Clenio (gerente de Logística), Cc Lucas (diretor de operações), pedindo verificar se faz sentido. Liga pelo parâmetro `THOR_PROT_SEM_ROT_ATIVO`.
+    **Desde 04/12/2026** o mesmo comunicado traz também a nota **do Nordeste com mais de 14 dias úteis da emissão**, aceita e sem
+    romaneio (coluna CRITÉRIO; `THOR_PROT_SEM_ROT_NE`), e uma 2ª seção **"romaneio sem aceite da LOG"** — nota com romaneio que está
+    fora de protocolo ou em protocolo enviado à LOG sem aceite (o legado só-Fiscal, antes de 04/11, fica fora; `THOR_PROT_ROM_SEM_ACEITE`).
+    **Desde 07/12/2026** vai **Para Ingrid**, Cc Emilly, Clenio e Lucas (pedido do Lucas). Nota com justificativa **AG.CANCELAMENTO**:
+    **sem nº de chamado** nas Observações (atuais ou do histórico) → fica neste comunicado, cobrando a LOG pelo chamado; **com chamado**
+    → sai daqui e vai num 2º e-mail ao **Fiscal** (fiscal@ e fiscal4@), **sem cópia fora do Fiscal**, pedindo atender o chamado
+    (`THOR_PROT_SEM_ROT_FISCAL` = SIM; 1º envio 14/12/2026). A nota com chamado também pode ser cobrada na quarta (AG.CANCELAMENTO
+    > 7 dias úteis no status) — mantido pelo Silvio: resolvida na segunda, não aparece na quarta.
+- **No status desde** (Silvio 04/12/2026, migração 035) — data em que a nota entrou na justificativa atual e quantos **dias úteis**
+  está nela: "dd/mm · X d.ú.", com ⚠ quando passa da régua da cobrança de quarta (FATURAMENTO TRANSPORTADOR 3 · AG.CANCELAMENTO 7 ·
+  tratativas 10 · EM ROTA 35). Reinicia só quando a justificativa muda (a padronização de 27/11/2026 não reiniciou; AGENDAMENTO =
+  AG.EXPEDIÇÃO). Filtro "No status há" e 3 colunas no Excel. Calculado no banco (view `dash_justificativa_status`, função
+  `dash_dias_uteis`, calendário das rotinas) — é a **mesma régua** que o THOR de quarta usa.
 - **Status roteirização** (pedido da Logística, Silvio 14/10/2026) — **primeira coluna do plano de ação**. Vem da
   carga automática (não é digitado): o **romaneio do GFE** atrelado à nota — documento de carga `GW1010` (tipo NFS,
   `GW1_NRROM`) → romaneio `GWN010` — e a previsão de entrega `GWU_DTPENT`. Três textos:
@@ -256,6 +303,10 @@ data de entrega continua "em trânsito"; a devolução aparece na coluna *Devolu
   o plano de ação e os quadros de sinistro/funcionários e venda à ordem) e **Dash** (as 9 faixas com
   quantidade e saldo, *saldo por faixa (aging)*, *plano de ação · justificativa*, *plano de ação · prazo* (vencido, vence hoje, até 7 dias, no prazo, sem prazo), *top clientes* e
   *por transportadora*).
+- **Aging — lista da seleção** (04/12/2026): ao escolher uma faixa, a lista traz as colunas do plano de ação da Fila (dias úteis,
+  status roteirização, protocolo e status, justificativa com a conferência no protocolo e o histórico) — só leitura; editar continua
+  na Fila. O Excel do Aging (base inteira e seleção) leva DIAS ÚTEIS, STATUS ROTEIRIZAÇÃO, PROTOCOLO, STATUS DO PROTOCOLO, STATUS
+  DO PLANO, CONFERÊNCIA NO PROTOCOLO e CLASSIFICADO POR.
 - Os filtros do topo valem para as duas abas. Clicar numa barra do Dash filtra a fila (filtro cruzado);
   o Dash mostra quantas notas e quanto saldo ficaram na fila com os filtros do momento.
 - **Cards de resumo acima da grade** (Silvio 01/10/2026): na Fila de ação, as 9 faixas aparecem em cards logo acima
@@ -283,6 +334,22 @@ data de entrega continua "em trânsito"; a devolução aparece na coluna *Devolu
     previsão) lado a lado com a fila de hoje (previsão superada, roteirizado sem previsão, ⚠ sem romaneio > 9 dias
     úteis). As 15 com mais notas problemáticas; clique no nome filtra a fila.
 - **Painel de pendências do plano de ação no Dash** (Silvio 02 e 05/10/2026): cards de status; quadro **Pendências por responsável** (notas, saldo e % do saldo, quantidade por status, maior atraso, próximo prazo — clique no nome filtra o responsável; num número, responsável + status); gráficos **Status do plano por faixa de dias** e **por responsável** (barras empilhadas por status; "sem responsável" em linha de resumo), **Agenda de prazos** (vencidos + cada dia dos próximos 14) e **Atividade no plano de ação** (notas com plano incluído/alterado/anexado por dia, últimos 30 dias, a partir do histórico imutável). Cores = estado do prazo (vermelho vencido · laranja hoje · amarelo até 7 dias · verde no prazo · cinza sem prazo · cinza-claro sem plano), sempre com legenda e rótulo.
+
+### 7.4 Alertas THOR da fila — regras gerais (04 a 08/12/2026)
+
+- **Catálogo e auditoria:** todo alerta (novo ou mudado) entra no catálogo de alertas antes de ir ao ar e passa por uma auditoria
+  que aponta duplicidade (mesma nota à mesma pessoa em alertas diferentes), sobreposição, conflito com troca automática, falta de
+  corte e volume acima de 5 e-mails por pessoa por semana. A auditoria roda sozinha toda sexta, 10h, e só reporta. Preferência:
+  **fundir** no e-mail que já vai às mesmas pessoas em vez de criar outro.
+- **Corte padrão:** só notas **emitidas a partir de 01/07/2026**, salvo ordem escrita do Silvio para um alerta. O informe semanal
+  de uso do Dash usa o mesmo corte e mostra o legado (antes de 01/07) numa linha à parte.
+- 🔴 **Responsável no PARA (regra dura, Silvio 08/12/2026, a pedido do Lucas e da Emilly):** nota com **responsável** no plano de
+  ação → o comunicado vai **Para o responsável**; quem seria o Para padrão passa para a cópia e as cópias se mantêm (ninguém sai).
+  Nota sem responsável mantém o Para padrão. Vale para o THOR de quarta, o de segunda e o comunicado único ao Fiscal.
+- **Padrão da Logística (07/12/2026, pedido do Lucas):** comunicado que iria só ao Clenio e ao Lucas vai **Para Ingrid**, Cc Emilly,
+  Clenio e Lucas. Onde já iam mais pessoas, nada muda (o SEGURAR EXPEDIÇÃO segue para o time LOG com cópia do Fiscal).
+- **Cobrança ao Fiscal** para enviar/atender nota à LOG não copia ninguém fora do Fiscal (07/12/2026).
+- Título vencido em nota não entregue **não** gera alerta: sem data de entrega o vencimento é só prévia (Silvio 04/12/2026).
 
 ## 8. Venda à ordem
 
@@ -490,17 +557,18 @@ complementar sob demanda).
 | Quem vê a aba | **Homologação:** só Controladoria (papel ADM) e Faturamento (lista PROT_EMISSORES). A partir de **04/11/2026** (ABA_LIBERA_EM; adiada de 03/11 — Silvio 03/11/2026) a aba abre sozinha para todo usuário do Dash — e a LOG continua vendo só os protocolos enviados |
 | Ciência | Botão "Dar ciência" grava usuário e hora (vale a 1ª; todas ficam no histórico imutável). **Ciência ACUMULADA** (Silvio 04/11/2026, migração 022): a coluna mostra a 1ª ciência em destaque + "+ N leitura(s): fulano, beltrano" (lista completa com hora e meio — e-mail ou botão — ao passar o mouse) e o detalhe do protocolo traz "Ciência — quem leu (N)" em ordem (1º, 2º…), uma linha por pessoa com a hora da SUA 1ª leitura: prova de quem leu primeiro e de todos que leram. Quem recebe o protocolo e ainda não leu tem o botão "+ minha ciência" (emissores não). Alerta: sem ciência há mais de 2 h (CIENCIA_HORAS). Protocolos anteriores a 21/10/2026 = "anterior à central" (sem alerta) |
 | Aceite LOG | **ACEITE DA LOGÍSTICA no app** (Silvio 06/11/2026, migração 023): o e-mail do protocolo pede à LOG o aceite pela confirmação de leitura OU no aplicativo. Coluna "Aceite LOG" (entre Ciência e PDF): botão **"Dar aceite"** só para o time LOG (lista `DESTINO_LOG`; trava também no banco — `prot_dar_aceite` recusa quem não é da LOG), com confirmação; grava evento ACEITE (imutável, um por pessoa) e, se o protocolo ainda não tinha ciência, registra a 1ª ciência (encerra os lembretes). Os demais veem a situação: "✓ fulano · no app / pela leitura do e-mail · hora" (1º aceite da LOG + "+ N aceite(s)"), "aguardando a Logística" (vermelho se passou de 2 h) ou "— não enviado à LOG" (protocolos anteriores a 04/11/2026). O botão "Dar ciência" da coluna Ciência foi RETIRADO — a coluna Ciência passou a só mostrar a situação |
-| Consulta da nota | **CONSULTA POR NOTA** (Silvio 06/11/2026, caso NF 282773; migração 024 `prot_consulta_nf`): com a NF no filtro (5+ dígitos) + Aplicar, o quadro "Consulta da nota" no topo mostra os dados da nota (emissão, cliente, UF, valor, CFOP, transportadora, romaneio, situação logística) e **em que protocolo ela está** (link abre o detalhe; um só protocolo = abre sozinho; quadros e lista ficam filtrados) **ou por que não está**: NF-mãe de venda à ordem (não expede; mostra a remessa e o protocolo dela) · remessa de venda à ordem (hoje fora do protocolo) · cancelada · e, SÓ para Controladoria/Faturamento: APTA / RETIDA / SEGURADA (motivo), retenção manual ativa, pedido de protocolo pendente. A Logística vê "ainda não liberada para expedição" (só enxerga o liberado) |
-| Universo do protocolo | 🔴 **REGRA GERAL (Silvio 06/11/2026): entra no protocolo TODA nota que represente EXPEDIÇÃO FÍSICA do produto pela Logística, sem duplicidade** (NF-mãe que gera duplicata × nota-filha que só entrega). Venda à ordem: a NF-mãe (5118/5119/6118/6119) fica fora e a **REMESSA (CFOP 5923/6923) entra** — tipo "REMESSA V.O.", com "remessa da NF-mãe X" no PDF (migração 025 = rótulo). Saídas do **PÓS-VENDA** (retorno de conserto 5916/6916, garantia 5949/6949, transferência 6151, industrialização 5901, imobilizado 5554, comodato 6909, retrabalho) **ficam fora** — não são da Logística (fora do escopo, Silvio 06/11/2026) |
+| Consulta da nota | **CONSULTA POR NOTA** (Silvio 06/11/2026, caso NF 282773; migração 024 `prot_consulta_nf`): com a NF no filtro (5+ dígitos) + Aplicar, o quadro "Consulta da nota" no topo mostra os dados da nota (emissão, cliente, UF, valor, CFOP, transportadora, romaneio, situação logística) e **em que protocolo ela está** (link abre o detalhe; um só protocolo = abre sozinho; quadros e lista ficam filtrados) **ou por que não está**: NF-mãe de venda à ordem (não expede; mostra a remessa e o protocolo dela) · remessa de venda à ordem (hoje fora do protocolo) · cancelada · e, SÓ para Controladoria/Faturamento: APTA / RETIDA / SEGURADA (motivo), retenção manual ativa, pedido de protocolo pendente. A Logística vê "ainda não liberada para expedição" (só enxerga o liberado). Nota emitida antes de 06/10/2026 (início do protocolo) tem mensagem própria — não é mais "sem DANFE autorizada" (caso 283803/04, 08/12/2026) |
+| Universo do protocolo | 🔴 **REGRA GERAL (Silvio 06/11/2026): entra no protocolo TODA nota que represente EXPEDIÇÃO FÍSICA do produto pela Logística, sem duplicidade** (NF-mãe que gera duplicata × nota-filha que só entrega). Venda à ordem: a NF-mãe (5118/5119/6118/6119) fica fora e a **REMESSA (CFOP 5923/6923) entra** — tipo "REMESSA V.O.", com "remessa da NF-mãe X" no PDF (migração 025 = rótulo). Saídas do **PÓS-VENDA** (retorno de conserto 5916/6916, garantia 5949/6949, transferência 6151, industrialização 5901, imobilizado 5554, comodato 6909, retrabalho) **ficam fora** — não são da Logística (fora do escopo, Silvio 06/11/2026). **Fora por exceção** (Silvio 08/12/2026): lista `FORA_PROTOCOLO` (filial|série|doc) — notas já entregues à LOG por **protocolo manual** (hoje as 6 remessas de venda à ordem de out/2026). **Devolvida por inteiro** (quantidade devolvida ≥ quantidade da nota) sai do universo; parcial continua |
 | PDF | Em pasta privada (prot-pdf). O PDF **enviado** é o documento oficial e nunca é apagado nem alterado (OneDrive + caminho original na pasta). Protocolos anteriores ao padrão atual ganharam uma **2ª via** (mesmas notas, valores, ordem e data; SUFRAMA em vermelho; cliente pela razão social; NF cancelada depois do envio com município "—" explicado no rodapé) — é a que o botão 📄 abre; o histórico registra o evento "2ª via do PDF" com o caminho do original. Gerador: `protocolo_2via.py` (confere quantidade e total com o envio; divergência = pendência) |
 | Venda para área de SUFRAMA | Nota de cliente com **inscrição SUFRAMA no cadastro** (SA1.A1_SUFRAMA) sai **em vermelho** com a etiqueta SUFRAMA — no quadro de aptas, no detalhe do protocolo e no PDF enviado (linha vermelha + legenda com a quantidade). Critério escolhido por cobrir 100% das notas com tabela 227/228/229 e das com desconto ZF na nota (teste de 120 dias: 41 notas; a tabela do pedido sozinha perderia 10). Sugestão do Faturamento, 20/10/2026 |
 | Situação logística | A de cada nota no próprio dash (entregue com data · em trânsito/a expedir) e a transportadora |
-| Aprovação do automático | Desde 23/10/2026 (parâmetro APROVACAO_AUTOMATICO = SIM): às 09h a rotina monta o protocolo do dia como **RASCUNHO** e só o alerta de canceladas/devolvidas sai na hora. Controladoria ou Faturamento aprovam no painel "Protocolo automático do dia — AGUARDANDO APROVAÇÃO": desmarcar = a nota volta às aptas; **Reter** = segura com motivo; **Aprovar e enviar** = a fila (15 min) gera o PDF e envia (assunto normal, central "Automático · aprovado por …"); **Não enviar hoje** = descarta com motivo. Rascunho não aprovado é substituído pelo do dia seguinte (nada se perde). Dia sem notas: e-mail "SEM NOTAS" como antes. NÃO = volta ao envio direto |
+| Aprovação do automático | Desde 23/10/2026 (parâmetro APROVACAO_AUTOMATICO = SIM): às 09h a rotina monta o protocolo do dia como **RASCUNHO** e só o alerta de canceladas/devolvidas sai na hora. Controladoria ou Faturamento aprovam no painel "Protocolo automático do dia — AGUARDANDO APROVAÇÃO": desmarcar = a nota volta às aptas; **Reter** = segura com motivo; **Aprovar e enviar** = a fila (15 min) gera o PDF e envia (assunto normal, central "Automático · aprovado por …"); **Não enviar hoje** = descarta com motivo. Rascunho não aprovado é substituído pelo do dia seguinte (nada se perde). Dia sem notas: e-mail "SEM NOTAS" como antes. NÃO = volta ao envio direto. **Desde 08/12/2026** o rascunho e o protocolo complementar procuram as notas **desde 06/10/2026** (antes: só a última semana) — nota antiga que acabou de ser liberada (ex.: retida por dias) entra no rascunho das 09h |
 | Confirmação de leitura | **Regra universal** (Silvio 22/10/2026): todo e-mail de notificação das rotinas pede confirmação de leitura (Outlook: Opções › Mais opções). A confirmação recebida ("Lida: … PROT-…") vira **ciência na central**: "✓ Fulano · pelo e-mail de notificação · dd/mm hh:mm" (cada leitor no histórico). **Lembrete**: só se não houver NENHUMA confirmação nem ciência depois de CIENCIA_HORAS (2 h) e **repete a cada 2 h** desde o último ("2º LEMBRETE", "3º…") até a primeira confirmação pelo e-mail ou ciência no app (Silvio 23/10/2026); só nas rodadas de dia útil — se alguém leu, nada é enviado a ninguém. **Modo teste** (EMAIL_TESTE): alerta, protocolo e lembrete vão só para o e-mail de teste, com "[TESTE]" e a lista de quem receberia |
 | Reenvio por exceção | Parâmetro REPROTOCOLAR (lista filial|série|doc): nota que já consta em protocolo volta a ser apta e sai de novo no próximo protocolo (caso: PROT-2026-014 de teste, que só foi ao e-mail do Silvio — duplicidade aceita em 22/10/2026). A rotina tira a nota da lista quando o protocolo real sai; na central a nota fica no protocolo mais recente |
 | Retenção manual | Nota faturada que não pode ser liberada (ex.: "Comercial solicitou reter"): botão **Reter** no rascunho ou nas aptas, motivo obrigatório, fica fora de qualquer protocolo (automático, complementar, aprovação) até **Liberar**, que vale na hora (o motivo some da tela); quem reteve/liberou e quando ficam no histórico de retenções |
+| Item do aceite nos e-mails | Desde 03/12/2026 os e-mails do protocolo (liberação, sem notas, alerta de retenção e lembrete) trazem a ação da LOG como item próprio: **"Logística: dar o ACEITE — …"** |
 | Envio | Protocolo automático: 1 por dia útil às 09h. Complementares só sob demanda (abaixo). Até 03/11/2026: e-mails só para fiscal@ + fiscal4@; a partir de **04/11/2026** (DESTINO_LIBERA_EM) também para o time LOG. O alerta de canceladas/devolvidas fica só no Fiscal |
-| Notas aptas a liberar | Só Controladoria e Faturamento veem: notas autorizadas e ainda sem protocolo, atualizadas a cada carga do dash (prot_apta). Cards Aptas · Retidas · Em pedido na fila · Selecionadas (todos filtram a grade) |
+| Notas aptas a liberar | Só Controladoria e Faturamento veem: notas autorizadas e ainda sem protocolo, atualizadas a cada carga do dash (prot_apta). Cards Aptas · Retidas · Em pedido na fila · Selecionadas (todos filtram a grade). 🔴 **Desde 08/12/2026 o quadro lê todas as notas desde 06/10/2026** (antes, só a última semana — a nota retida há mais tempo sumia do quadro e o registro de bonificação era encerrado por engano; caso Le Biscuit 283654). A nota **retida aparece até ser cancelada ou devolvida**. Filtro **Emissão** (últimos 30 dias — padrão — · 60 · 90 · mais de 90 · todas): os cards e a lista seguem o filtro e o subtítulo mostra quantas ficaram fora do período; NF digitada no filtro ignora o período. O card de retidas mostra à parte quantas são **retenção manual** |
 | Atualizar aptas agora | Botão ↻ no quadro de aptas (só Controladoria e Faturamento): grava um pedido (um pendente por vez); a rodada da fila de complementares (a cada 15 min, dias úteis 09h–17h) atende antes da fila e relê as aptas no TOTVS; a tela mostra a situação e recarrega o quadro ao terminar. VPN/Protheus fora = pedido volta à fila com o motivo |
 | Segurada | Nota de bonificação marcada **ERRO DE EMISSÃO** no app Redes: nunca vai a protocolo e aparece no quadro de aptas como "Segurada — erro de emissão" (sem caixa de seleção; conta no card "Retidas e seguradas") até ser cancelada no TOTVS. Caso 281598 DOMESTILAR (22/10/2026) |
 | Retida | Bonificação com **RETER indicado pelo gestor** (e-mail RETER EXPEDIÇÃO [AV-n] no app Redes) ou com a **venda do 1º pedido cancelada**: não entra em protocolo até o "PODE LIBERAR" enviado (ou justificativa, na venda cancelada). Retenção manual com motivo (botão Reter da aba) também. Bonificação devolvida (anulada) não conta |
@@ -607,6 +675,7 @@ Pedido do Gerente Comercial (via Silvio): o cliente só aceita receber a compra 
 | 1.58 | 01/12/2026 | **THOR semanal por justificativa** (quarta-feira): um comunicado por regra de justificativa padrão da fila sem entrega (Fiscal, Contas a Receber, LOG, Comercial), gerente e diretor em cópia, Excel para quem não tem acesso ao Dash — seção 7.1 | Silvio Amaral |
 | 1.59 | 01/12/2026 | **Tráfego — cópia local:** as telas e a TV guardam a base no navegador e baixam só o que mudou a cada carga (conferência do total; leitura completa 1× por dia); rotinas do Mac com resposta compactada — seção 14 | Silvio Amaral |
 | 1.60 | 02/12/2026 | **Venda × bonificação:** venda só liberada com a NF de bonificação autorizada; validade de 30 dias do pedido de bonificação; posição diária também das reprovadas (até o Liberar do Fiscal) e Fiscal em cópia; aviso SEGURAR / PODE EXPEDIR quando a bonificação entra depois do protocolo — migração 030 (seção 15-A.2) | Silvio Amaral |
+| 1.62 | 08/12/2026 | **Fila sem entrega e alertas THOR (03–08/12):** justificativa **AG.ROMANEIO** e definições AG.ROMANEIO × AG.EXPEDIÇÃO; trocas automáticas (NFS NÃO ENVIADA com aceite → AG.ROMANEIO/AG.EXPEDIÇÃO; sem justificativa + previsão frustrada → AG.EXPEDIÇÃO; AG.ROMANEIO com romaneio → AG.EXPEDIÇÃO — migrações 033/034); conferência no protocolo refeita a cada rodada e regra dos 4 dias do "rever a classificação"; NFS NÃO ENVIADA = comunicado único ao Fiscal (≥ 2 d.ú., sem aceite e sem romaneio, conferência ao vivo); coluna **No status desde** em dias úteis (migração 035) e réguas da quarta (FAT TRANSP > 3 · AG.CANC > 7 · tratativas > 10 · EM ROTA > 35; FAT TRANSP com boleto pausado); THOR de segunda com Nordeste > 14 d.ú., romaneio sem aceite e AG.CANCELAMENTO com chamado ao Fiscal; Aging com as colunas do plano (tela e Excel); regras gerais dos alertas (catálogo/auditoria, corte 01/07/2026, **responsável no Para**, padrão LOG = Ingrid) — seções 7.1, 7.3 e 7.4 · **Protocolos:** quadro de aptas desde 06/10/2026 com filtro Emissão; retida aparece até cancelada/devolvida; devolvida por inteiro fora; lista FORA_PROTOCOLO; rascunho e complementar desde 06/10; consulta de nota anterior a 06/10; item "Logística: dar o ACEITE" — seção 15-A | Silvio Amaral |
 | 1.61 | 02/12/2026 | **Tráfego — 3ª rodada:** a carga só remarca (`updated_at`) a nota que mudou de fato; cópia local vale 7 dias (não mais 1 dia); TV e telas na mesma cópia; nota cancelada baixa só as chaves; varredura de notas sumidas confere pela contagem; conferência de hora em hora só nos últimos 90 dias (base inteira às 16h30) — seção 14 | Silvio Amaral |
 | 1.31 | 28/10/2026 | Aba **Protocolos**: bonificação **sem faturamento** deixa de ser retida automaticamente — vira **ALERTA** (fica apta e segue no protocolo); **retida** só com RETER indicado pelo gestor ou venda do 1º pedido cancelada — migração 032 (seção 15-A) | Silvio Amaral |
 | 1.30 | 22/10/2026 | Aba **Protocolos**: fim do modo teste; **reenvio por exceção** (REPROTOCOLAR); **Liberar** vale na hora; filtros NF/cliente valem também para as aptas — migração 020 (seção 15-A) | Silvio Amaral |
