@@ -102,6 +102,21 @@
   .ag-q{font:600 13px var(--cond);letter-spacing:.12em;text-transform:uppercase;margin:16px 0 8px;padding-left:10px;border-left:4px solid var(--vermelho);color:var(--navy)}
   .ag-q.ag-q-av{border-left-color:#3A6B52;margin-top:28px}
   .ag-q.ag-q-em{border-left-color:var(--laranja)}
+  /* filtro de motivos (Silvio 10/12/2026): 1 ou vários; vazio = todos */
+  .ag-fm{position:relative}
+  .ag-fm summary{list-style:none;cursor:pointer;padding:8px 30px 8px 11px;border:1px solid var(--borda);border-radius:7px;font:14px var(--texto);
+    background:#fff;min-width:230px;max-width:320px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;position:relative}
+  .ag-fm summary::-webkit-details-marker{display:none}
+  .ag-fm summary::after{content:'▾';position:absolute;right:11px;top:7px;color:var(--cinza)}
+  .ag-fm[open] summary{outline:2px solid var(--laranja)}
+  .ag-fm summary.on{font-weight:600;color:var(--navy);background:var(--am-suave)}
+  .ag-fm .ag-fm-l{position:absolute;z-index:30;top:calc(100% + 4px);left:0;background:#fff;border:1px solid var(--borda);border-radius:8px;
+    box-shadow:0 8px 24px rgba(20,27,45,.16);padding:8px 0;min-width:300px;max-height:360px;overflow:auto}
+  .ag-fm label.op{display:flex;gap:8px;align-items:center;padding:5px 14px;font:13.5px var(--texto);letter-spacing:0;text-transform:none;color:var(--navy);margin:0;cursor:pointer;white-space:nowrap}
+  .ag-fm label.op input{min-width:0;width:auto;padding:0;margin:0;border:0;accent-color:var(--laranja)}
+  .ag-fm label.op:hover{background:#FFFAF0} .ag-fm label.op i{margin-left:auto;font-style:normal;color:var(--cinza);font-size:12px;padding-left:14px}
+  .ag-fm .ag-fm-a{display:flex;gap:6px;padding:2px 10px 8px;border-bottom:1px solid var(--linha);margin-bottom:4px}
+  .ag-fm .ag-fm-a .bt{font-size:11px;padding:4px 9px}
   .ag-q span{font:400 12px var(--texto);letter-spacing:0;text-transform:none;color:var(--cinza);margin-left:8px}
   .ag th.grp.grp-av{border-bottom-color:#3A6B52}
   .ag td{padding:8px 12px;border-bottom:1px solid var(--linha);text-align:right;white-space:nowrap}
@@ -257,6 +272,7 @@
             <option value="orig">Valor original da NF</option><option value="saldo">Saldo em aberto</option></select></div>
           <div class="campo"><label>Motivo</label><select id="agMot">
             <option value="comp">Justificativa | complemento</option><option value="just">Só a justificativa</option></select></div>
+          <div class="campo"><label>Filtrar motivos</label><details class="ag-fm" id="agFMot"></details></div>
           <button class="bt" id="bXlsAging" title="Exporta toda a base do aging (uma linha por NF, com os filtros da tela)">Exportar aging (base inteira)</button>
           <span class="ag-dica">mesmos filtros da fila · vencimento = vencimento real do título · dois quadros: vencidos e a vencer · clique na linha para listar as notas do motivo · num valor, só as da faixa</span>
         </div>
@@ -276,6 +292,7 @@
             <option value="orig">Valor original da NF</option><option value="saldo">Saldo em aberto</option></select></div>
           <div class="campo"><label>Motivo</label><select id="aglMot">
             <option value="comp">Justificativa | complemento</option><option value="just">Só a justificativa</option></select></div>
+          <div class="campo"><label>Filtrar motivos</label><details class="ag-fm" id="aglFMot"></details></div>
           <button class="bt" id="bXlsAgLog" title="Exporta toda a base do aging LOG (uma linha por NF, com os filtros da tela)">Exportar aging LOG (base inteira)</button>
           <span class="ag-dica">mesmos filtros da fila · faixa = dias úteis desde a emissão (a mesma régua da coluna "Dias úteis") · clique na linha para listar as notas do motivo · num valor, só as da faixa</span>
         </div>
@@ -1102,19 +1119,42 @@ const agQDe = k => (AG_FX.find(c => c.k === k) || {}).q || 'av';
 const agMotDe = (x, modo) => { const j = JUST.porNF[chNF(x)] || {}, base = rotJust(x), c = (j.complemento || '').trim();
   return modo === 'comp' && c && base !== SEM_JUST ? `${base} | ${c}` : (modo === 'comp' && c ? c : base); };
 const AGC = {
-  venc:{p:'ag',  quadros:['vc','av'], fxDe:agFxDe,  xls:'bXlsAging', arq:'AGING',     nome:'aging',     sel:null, linhas:[]},
-  log: {p:'agl', quadros:['em'],      fxDe:agFxEmi, xls:'bXlsAgLog', arq:'AGING_LOG', nome:'aging LOG', sel:null, linhas:[]}};
+  venc:{p:'ag',  quadros:['vc','av'], fxDe:agFxDe,  xls:'bXlsAging', arq:'AGING',     nome:'aging',     sel:null, linhas:[], fMot:new Set()},
+  log: {p:'agl', quadros:['em'],      fxDe:agFxEmi, xls:'bXlsAgLog', arq:'AGING_LOG', nome:'aging LOG', sel:null, linhas:[], fMot:new Set()}};
+/* FILTRO DE MOTIVOS (Silvio 10/12/2026): o usuário escolhe 1 ou vários motivos (pela justificativa, sem o complemento) para
+   "limpar" o quadro; nada marcado = todos. Vale para o quadro, a lista do clique e o Excel. */
+function pintarFiltroMot(C, base){
+  const box = agEl(C, 'FMot'); if(!box) return;
+  const cont = {}; base.forEach(x => { const j = rotJust(x); cont[j] = (cont[j] || 0) + 1; });
+  [...C.fMot].forEach(m => { if(!(m in cont)) cont[m] = 0; });
+  const ops = Object.keys(cont).sort((a, b) => (a === SEM_JUST) - (b === SEM_JUST) || a.localeCompare(b, 'pt-BR'));
+  const n = C.fMot.size, aberto = box.open;
+  box.innerHTML = `<summary class="${n ? 'on' : ''}" title="${n ? escA([...C.fMot].join(' · ')) : 'Todos os motivos'}">` +
+    `${!n ? 'Todos os motivos' : n === 1 ? escA([...C.fMot][0]) : `${n} motivos selecionados`}</summary>` +
+    `<div class="ag-fm-l"><div class="ag-fm-a"><button type="button" class="bt" data-fm="todos">Marcar todos</button>` +
+    `<button type="button" class="bt" data-fm="limpar">Limpar (todos)</button></div>` +
+    ops.map(m => `<label class="op"><input type="checkbox" value="${escA(m)}"${C.fMot.has(m) ? ' checked' : ''}>${escA(m)}<i>${F.int(cont[m])} NF</i></label>`).join('') + `</div>`;
+  box.open = aberto;
+  const muda = () => { C.sel = null; pintarAgCtx(C); };
+  box.querySelectorAll('input[type=checkbox]').forEach(ck => ck.onchange = () => { ck.checked ? C.fMot.add(ck.value) : C.fMot.delete(ck.value); muda(); });
+  box.querySelector('[data-fm="todos"]').onclick = () => { ops.forEach(m => C.fMot.add(m)); muda(); };
+  box.querySelector('[data-fm="limpar"]').onclick = () => { C.fMot.clear(); muda(); };
+}
+document.addEventListener('click', ev => document.querySelectorAll('details.ag-fm[open]').forEach(d => { if(!d.contains(ev.target)) d.open = false; }));
 const agEl = (C, id) => $(C.p + id);
 function pintarAging(){ pintarAgCtx(AGC.venc); pintarAgCtx(AGC.log); }
 function pintarAgCtx(C){
   const el = agEl(C, 'Tab'); if(!el) return;
   const modoV = agEl(C, 'Val').value, modoM = agEl(C, 'Mot').value;
   const val = x => modoV === 'saldo' ? (+x.saldo_aberto || 0) : (+x.valor_faturado || 0);
-  const l = filtraSel(filtrar());
+  const l0 = filtraSel(filtrar());
+  pintarFiltroMot(C, l0);
+  const l = C.fMot.size ? l0.filter(x => C.fMot.has(rotJust(x))) : l0;
   C.linhas = l.map(x => { const fx = C.fxDe(x); return {x, mot:agMotDe(x, modoM), fx, q:agQDe(fx), v:val(x)}; });
   const totG = C.linhas.reduce((t, o) => t + o.v, 0);
-  agEl(C, 'Sub').textContent = `${F.int(C.linhas.length)} notas · ${F.curto(totG)} · ${modoV === 'saldo' ? 'saldo em aberto' : 'valor original da NF'}`;
-  if(!C.linhas.length){ el.innerHTML = '<div class="vazio">Nenhuma nota com estes filtros.</div>'; agEl(C, 'Det').style.display = 'none'; return; }
+  agEl(C, 'Sub').textContent = `${F.int(C.linhas.length)} notas · ${F.curto(totG)} · ${modoV === 'saldo' ? 'saldo em aberto' : 'valor original da NF'}` +
+    (C.fMot.size ? ` · filtro: ${C.fMot.size} motivo(s)` : '');
+  if(!C.linhas.length){ el.innerHTML = `<div class="vazio">Nenhuma nota com estes filtros${C.fMot.size ? ' e motivos' : ''}.</div>`; agEl(C, 'Det').style.display = 'none'; return; }
   const pc = (v, t) => t ? (100 * v / t).toFixed(1).replace('.', ',') + '%' : '—';
   const celMot = m => { const [j, ...c] = m.split(' | ');
     return c.length ? `<span class="cj">${escA(j)}</span> <span class="cc">| ${escA(c.join(' | '))}</span>` : `<span class="cj">${escA(m)}</span>`; };
@@ -1213,6 +1253,7 @@ function exportarAging(C, lista, selecao){
   exportarXLSX(`AMVOX_${C.arq}_SEM_ENTREGA_${selecao ? 'SELECAO_' : ''}${hojeArq()}.xlsx`,
     `Notas sem data de entrega — ${C.nome} por motivo` + (selecao ? ' · seleção' : ''),
     (selecao ? `Seleção: ${selecao} · ` : `Base inteira do ${C.nome} · `) +
+    (C.fMot.size ? `Motivos: ${[...C.fMot].join(', ')} · ` : '') +
     `uma linha por NF · ${C === AGC.log ? 'faixa = dias úteis desde a emissão da NF' : 'faixa = vencidos (dias desde o vencimento real) ou a vencer (dias até o vencimento)'} · quadro do app em ${modoV === 'saldo' ? 'saldo em aberto' : 'valor original da NF'} · mesmos filtros da tela`,
     [{t:'MOTIVO',k:'mot',w:48},{t:'JUSTIFICATIVA',k:'just',w:32},{t:'COMPLEMENTO',k:'comp',w:34},{t:'FAIXA',k:'fx',w:16},
      {t:'DIAS VENCIDOS',k:'dv',w:13},{t:'FILIAL',k:'filial',w:9},{t:'NF',k:'nf',w:12},{t:'SÉRIE',k:'serie',w:7},{t:'EMISSÃO',k:'emissao',w:12},
