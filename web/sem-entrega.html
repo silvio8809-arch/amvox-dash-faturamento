@@ -98,6 +98,12 @@
   .ag th.esq,.ag td.esq{text-align:left}
   .ag th.grp{text-align:center;border-bottom:2px solid var(--laranja)}
   .ag th.av{background:#3A6B52} .ag th.sv{background:#5B6478}
+  /* 10/12/2026: dois quadros — VENCIDOS e A VENCER */
+  .ag-q{font:600 13px var(--cond);letter-spacing:.12em;text-transform:uppercase;margin:16px 0 8px;padding-left:10px;border-left:4px solid var(--vermelho);color:var(--navy)}
+  .ag-q.ag-q-av{border-left-color:#3A6B52;margin-top:28px}
+  .ag-q.ag-q-em{border-left-color:var(--laranja)}
+  .ag-q span{font:400 12px var(--texto);letter-spacing:0;text-transform:none;color:var(--cinza);margin-left:8px}
+  .ag th.grp.grp-av{border-bottom-color:#3A6B52}
   .ag td{padding:8px 12px;border-bottom:1px solid var(--linha);text-align:right;white-space:nowrap}
   .ag td.esq{white-space:normal;min-width:260px;max-width:520px;cursor:pointer}
   .ag td.v{cursor:pointer} .ag td.v:hover,.ag td.esq:hover{background:var(--am-suave)}
@@ -237,6 +243,7 @@
     <button role="tab" data-aba="fila" class="on">Fila de ação</button>
     <button role="tab" data-aba="dash">Dash</button>
     <button role="tab" data-aba="aging">Aging</button>
+    <button role="tab" data-aba="aglog">Aging LOG</button>
     <span class="dica" id="dicaAba"></span>
   </nav>
 
@@ -251,12 +258,31 @@
           <div class="campo"><label>Motivo</label><select id="agMot">
             <option value="comp">Justificativa | complemento</option><option value="just">Só a justificativa</option></select></div>
           <button class="bt" id="bXlsAging" title="Exporta toda a base do aging (uma linha por NF, com os filtros da tela)">Exportar aging (base inteira)</button>
-          <span class="ag-dica">mesmos filtros da fila · vencimento = vencimento real do título · clique na linha para listar as notas do motivo · num valor, só as da faixa</span>
+          <span class="ag-dica">mesmos filtros da fila · vencimento = vencimento real do título · dois quadros: vencidos e a vencer · clique na linha para listar as notas do motivo · num valor, só as da faixa</span>
         </div>
       </div>
       <div class="ag-wrap" id="agTab"></div>
     </div>
     <div class="painel" id="agDet" style="margin-top:18px;display:none"></div>
+  </div>
+
+  <!-- ============ AGING LOG (Silvio 10/12/2026): o mesmo aging contado pela EMISSÃO da NF — foco nas notas emitidas e suas justificativas ============ -->
+  <div class="aba" id="abaAgLog" hidden>
+    <div class="painel" style="margin-top:18px">
+      <h2>Aging LOG — notas sem entrega por motivo × dias desde a emissão <span id="aglSub"></span></h2>
+      <div class="corpo" style="padding-bottom:6px">
+        <div class="ag-ctrl">
+          <div class="campo"><label>Valor</label><select id="aglVal">
+            <option value="orig">Valor original da NF</option><option value="saldo">Saldo em aberto</option></select></div>
+          <div class="campo"><label>Motivo</label><select id="aglMot">
+            <option value="comp">Justificativa | complemento</option><option value="just">Só a justificativa</option></select></div>
+          <button class="bt" id="bXlsAgLog" title="Exporta toda a base do aging LOG (uma linha por NF, com os filtros da tela)">Exportar aging LOG (base inteira)</button>
+          <span class="ag-dica">mesmos filtros da fila · faixa = dias úteis desde a emissão (a mesma régua da coluna "Dias úteis") · clique na linha para listar as notas do motivo · num valor, só as da faixa</span>
+        </div>
+      </div>
+      <div class="ag-wrap" id="aglTab"></div>
+    </div>
+    <div class="painel" id="aglDet" style="margin-top:18px;display:none"></div>
   </div>
 
   <!-- ============ ÁREA DASH (Silvio 01/10/2026): os gráficos saíram da fila ============ -->
@@ -1044,65 +1070,98 @@ function pintar(){
    Base = a mesma da fila (filtros do topo + seleções), sem as canceladas. Visual no padrão do dash; só as aberturas vêm do modelo.
    Dias vencidos = hoje − vencimento real do título (vence hoje = 0 = vencido 0–30, como na planilha). */
 const AG_FX = [
-  {k:'av',  rot:'A vencer',      cls:'av'},
-  {k:'0',   rot:'0 a 30 dias',   grp:1},
-  {k:'31',  rot:'31 a 60 dias',  grp:1},
-  {k:'61',  rot:'61 a 90 dias',  grp:1, f:'f3'},
-  {k:'91',  rot:'Acima de 90 dias', grp:1, f:'f4'},
-  {k:'sv',  rot:'Sem vencimento', cls:'sv'}];
+  {k:'0',   rot:'0 a 30 dias',      q:'vc'},
+  {k:'31',  rot:'31 a 60 dias',     q:'vc'},
+  {k:'61',  rot:'61 a 90 dias',     q:'vc', f:'f3'},
+  {k:'91',  rot:'Acima de 90 dias', q:'vc', f:'f4'},
+  // A VENCER em quadro próprio, abaixo dos vencidos (Silvio 10/12/2026) — mesmas faixas, contadas em dias ATÉ o vencimento
+  {k:'a0',  rot:'0 a 30 dias',      q:'av'},
+  {k:'a31', rot:'31 a 60 dias',     q:'av'},
+  {k:'a61', rot:'61 a 90 dias',     q:'av'},
+  {k:'a91', rot:'Acima de 90 dias', q:'av'},
+  {k:'sv',  rot:'Sem vencimento',   q:'av', cls:'sv'},
+  // AGING LOG (Silvio 10/12/2026) — mesma visão, contada pela EMISSÃO da NF (dias úteis, a régua da fila); foco = nota emitida × justificativa
+  {k:'e7',  rot:'Até 7 dias',       q:'em', dica:'0 a 7 dias úteis'},
+  {k:'e15', rot:'Até 15 dias',      q:'em', dica:'8 a 15 dias úteis'},
+  {k:'e30', rot:'Até 30 dias',      q:'em', dica:'16 a 30 dias úteis'},
+  {k:'e60', rot:'Até 60 dias',      q:'em', dica:'31 a 60 dias úteis'},
+  {k:'e90', rot:'Até 90 dias',      q:'em', dica:'61 a 90 dias úteis', f:'f3'},
+  {k:'e91', rot:'Acima de 90 dias', q:'em', dica:'mais de 90 dias úteis', f:'f4'},
+  {k:'esd', rot:'Sem data',         q:'em', cls:'sv'}];
+const AG_Q = {vc:{rot:'Vencidos', dica:'dias desde o vencimento real do título (vence hoje = 0)'},
+              av:{rot:'A vencer', dica:'dias até o vencimento real do título'},
+              em:{rot:'Desde a emissão', dica:'dias úteis desde a emissão da NF (sem sábado, domingo e feriados) — a mesma contagem da coluna "Dias úteis" da fila'}};
+const agFxRot = k => { const c = AG_FX.find(c => c.k === k); return c ? `${AG_Q[c.q].rot} · ${c.rot}` : k; };
 const agFxDe = x => { if(!x.vencimento_real) return 'sv';
   const d = -diasAte(String(x.vencimento_real).slice(0,10));
-  return d < 0 ? 'av' : d <= 30 ? '0' : d <= 60 ? '31' : d <= 90 ? '61' : '91'; };
+  if(d >= 0) return d <= 30 ? '0' : d <= 60 ? '31' : d <= 90 ? '61' : '91';
+  const a = -d; return a <= 30 ? 'a0' : a <= 60 ? 'a31' : a <= 90 ? 'a61' : 'a91'; };
+const agFxEmi = x => { const d = x.dias_sem_entrega; if(d == null || d === '') return 'esd';
+  return d <= 7 ? 'e7' : d <= 15 ? 'e15' : d <= 30 ? 'e30' : d <= 60 ? 'e60' : d <= 90 ? 'e90' : 'e91'; };
+const agQDe = k => (AG_FX.find(c => c.k === k) || {}).q || 'av';
 const agMotDe = (x, modo) => { const j = JUST.porNF[chNF(x)] || {}, base = rotJust(x), c = (j.complemento || '').trim();
   return modo === 'comp' && c && base !== SEM_JUST ? `${base} | ${c}` : (modo === 'comp' && c ? c : base); };
-let _agSel = null, _agLinhas = [];
-function pintarAging(){
-  const el = $('agTab'); if(!el) return;
-  const modoV = $('agVal').value, modoM = $('agMot').value;
+const AGC = {
+  venc:{p:'ag',  quadros:['vc','av'], fxDe:agFxDe,  xls:'bXlsAging', arq:'AGING',     nome:'aging',     sel:null, linhas:[]},
+  log: {p:'agl', quadros:['em'],      fxDe:agFxEmi, xls:'bXlsAgLog', arq:'AGING_LOG', nome:'aging LOG', sel:null, linhas:[]}};
+const agEl = (C, id) => $(C.p + id);
+function pintarAging(){ pintarAgCtx(AGC.venc); pintarAgCtx(AGC.log); }
+function pintarAgCtx(C){
+  const el = agEl(C, 'Tab'); if(!el) return;
+  const modoV = agEl(C, 'Val').value, modoM = agEl(C, 'Mot').value;
   const val = x => modoV === 'saldo' ? (+x.saldo_aberto || 0) : (+x.valor_faturado || 0);
   const l = filtraSel(filtrar());
-  _agLinhas = l.map(x => ({x, mot:agMotDe(x, modoM), fx:agFxDe(x), v:val(x)}));
-  const g = {}, totFx = {}, nFx = {}; let tot = 0, nTot = 0;
-  _agLinhas.forEach(o => { const m = g[o.mot] ||= {v:{}, n:{}, t:0, nt:0};
-    m.v[o.fx] = (m.v[o.fx] || 0) + o.v; m.n[o.fx] = (m.n[o.fx] || 0) + 1; m.t += o.v; m.nt++;
-    totFx[o.fx] = (totFx[o.fx] || 0) + o.v; nFx[o.fx] = (nFx[o.fx] || 0) + 1; tot += o.v; nTot++; });
-  // só mostra "A vencer" e "Sem vencimento" quando há nota nelas (o modelo só tem vencidos)
-  const cols = AG_FX.filter(c => c.grp || nFx[c.k]);
-  const nGrp = cols.filter(c => c.grp).length;
-  const mots = Object.keys(g).sort((a, b) => (a === SEM_JUST) - (b === SEM_JUST) || a.localeCompare(b, 'pt-BR'));
-  $('agSub').textContent = `${F.int(nTot)} notas · ${F.curto(tot)} · ${modoV === 'saldo' ? 'saldo em aberto' : 'valor original da NF'}`;
-  if(!nTot){ el.innerHTML = '<div class="vazio">Nenhuma nota com estes filtros.</div>'; $('agDet').style.display = 'none'; return; }
+  C.linhas = l.map(x => { const fx = C.fxDe(x); return {x, mot:agMotDe(x, modoM), fx, q:agQDe(fx), v:val(x)}; });
+  const totG = C.linhas.reduce((t, o) => t + o.v, 0);
+  agEl(C, 'Sub').textContent = `${F.int(C.linhas.length)} notas · ${F.curto(totG)} · ${modoV === 'saldo' ? 'saldo em aberto' : 'valor original da NF'}`;
+  if(!C.linhas.length){ el.innerHTML = '<div class="vazio">Nenhuma nota com estes filtros.</div>'; agEl(C, 'Det').style.display = 'none'; return; }
   const pc = (v, t) => t ? (100 * v / t).toFixed(1).replace('.', ',') + '%' : '—';
   const celMot = m => { const [j, ...c] = m.split(' | ');
     return c.length ? `<span class="cj">${escA(j)}</span> <span class="cc">| ${escA(c.join(' | '))}</span>` : `<span class="cj">${escA(m)}</span>`; };
-  const ehSel = (m, k) => _agSel && _agSel.m === m && _agSel.k === k;
-  el.innerHTML = `<table class="ag"><thead>` +
-    `<tr><th class="esq" rowspan="2">Motivo</th>` +
-    cols.filter(c => !c.grp && c.k === 'av').map(c => `<th class="av" rowspan="2">${c.rot}</th>`).join('') +
-    `<th class="grp" colspan="${nGrp}">Vencidos</th>` +
-    cols.filter(c => c.k === 'sv').map(c => `<th class="sv" rowspan="2">${c.rot}</th>`).join('') +
-    `<th rowspan="2">Total geral</th><th rowspan="2">%</th><th rowspan="2">NF</th></tr>` +
-    `<tr>${cols.filter(c => c.grp).map(c => `<th>${c.rot}</th>`).join('')}</tr></thead><tbody>` +
-    mots.map(m => { const o = g[m];
-      return `<tr class="lin${m === SEM_JUST ? ' semj' : ''}${ehSel(m, '*') ? ' rsel' : ''}" data-m="${escA(m)}" title="Clique na linha para listar as ${o.nt} notas deste motivo; num valor, só as da faixa">` +
-        `<td class="esq${ehSel(m, '*') ? ' sel' : ''}" data-m="${escA(m)}" data-k="*">${celMot(m)}</td>` +
-        cols.map(c => o.v[c.k] != null
-          ? `<td class="v ${c.f || ''}${ehSel(m, c.k) ? ' sel' : ''}" data-m="${escA(m)}" data-k="${c.k}" title="${o.n[c.k]} NF · ${pc(o.v[c.k], o.t)} do motivo · clique para listar">${F.moeda(o.v[c.k])}</td>`
-          : '<td></td>').join('') +
-        `<td class="tot">${F.moeda(o.t)}</td><td class="pc">${pc(o.t, tot)}</td><td>${F.int(o.nt)}</td></tr>`; }).join('') +
-    `</tbody><tfoot><tr class="lin${ehSel('*', '*') ? ' rsel' : ''}" data-m="*" title="Clique para listar todas as notas do aging"><td class="esq" data-m="*" data-k="*">Total geral</td>` +
-    cols.map(c => `<td class="v${ehSel('*', c.k) ? ' sel' : ''}" data-m="*" data-k="${c.k}" title="${nFx[c.k] || 0} NF · clique para listar">${nFx[c.k] ? F.moeda(totFx[c.k]) : ''}</td>`).join('') +
-    `<td>${F.moeda(tot)}</td><td>100,0%</td><td>${F.int(nTot)}</td></tr>` +
-    `<tr class="pct"><td class="esq">Percentual</td>${cols.map(c => `<td>${nFx[c.k] ? pc(totFx[c.k], tot) : ''}</td>`).join('')}<td>100,0%</td><td></td><td></td></tr>` +
-    `</tfoot></table>`;
-  // clique: num valor = motivo × faixa; em qualquer outro ponto da linha = a linha inteira (Silvio 27/11/2026); 2º clique limpa
+  const S = C.sel, ehSel = (q, m, k) => S && S.q === q && S.m === m && S.k === k;
+  const nome = q => q === 'vc' ? 'vencidas' : q === 'av' ? 'a vencer' : 'do aging LOG';
+  // um quadro por situação (Silvio 10/12/2026): Aging = VENCIDOS em cima e A VENCER embaixo · Aging LOG = um quadro pela emissão; % = sobre o total do quadro
+  const quadro = q => {
+    const base = C.linhas.filter(o => o.q === q);
+    const g = {}, totFx = {}, nFx = {}; let tot = 0, nTot = 0;
+    base.forEach(o => { const m = g[o.mot] ||= {v:{}, n:{}, t:0, nt:0};
+      m.v[o.fx] = (m.v[o.fx] || 0) + o.v; m.n[o.fx] = (m.n[o.fx] || 0) + 1; m.t += o.v; m.nt++;
+      totFx[o.fx] = (totFx[o.fx] || 0) + o.v; nFx[o.fx] = (nFx[o.fx] || 0) + 1; tot += o.v; nTot++; });
+    const cab = `<h3 class="ag-q ag-q-${q}">${AG_Q[q].rot} <span>${F.int(nTot)} notas · ${F.moeda(tot)}` +
+      `${C.quadros.length > 1 ? ` · ${pc(tot, totG)} do aging` : ''} · ${AG_Q[q].dica}</span></h3>`;
+    if(!nTot) return cab + `<div class="vazio" style="padding:10px 0 18px">Nenhuma nota ${nome(q)} com estes filtros.</div>`;
+    // "Sem vencimento" / "Sem data" só aparece quando há nota nela
+    const cols = AG_FX.filter(c => c.q === q && (!c.cls || nFx[c.k]));
+    const fx = cols.filter(c => !c.cls), sv = cols.filter(c => c.cls);
+    const mots = Object.keys(g).sort((a, b) => (a === SEM_JUST) - (b === SEM_JUST) || a.localeCompare(b, 'pt-BR'));
+    return cab + `<table class="ag" data-q="${q}"><thead>` +
+      `<tr><th class="esq" rowspan="2">Motivo</th>` +
+      `<th class="grp${q === 'av' ? ' grp-av' : ''}" colspan="${fx.length}">${q === 'em' ? 'Dias úteis desde a emissão' : AG_Q[q].rot}</th>` +
+      sv.map(c => `<th class="sv" rowspan="2">${c.rot}</th>`).join('') +
+      `<th rowspan="2">Total</th><th rowspan="2">%</th><th rowspan="2">NF</th></tr>` +
+      `<tr>${fx.map(c => `<th${c.dica ? ` title="${c.dica}"` : ''}>${c.rot}</th>`).join('')}</tr></thead><tbody>` +
+      mots.map(m => { const o = g[m];
+        return `<tr class="lin${m === SEM_JUST ? ' semj' : ''}${ehSel(q, m, '*') ? ' rsel' : ''}" data-q="${q}" data-m="${escA(m)}" title="Clique na linha para listar as ${o.nt} notas deste motivo; num valor, só as da faixa">` +
+          `<td class="esq${ehSel(q, m, '*') ? ' sel' : ''}" data-m="${escA(m)}" data-k="*">${celMot(m)}</td>` +
+          cols.map(c => o.v[c.k] != null
+            ? `<td class="v ${c.f || ''}${ehSel(q, m, c.k) ? ' sel' : ''}" data-m="${escA(m)}" data-k="${c.k}" title="${o.n[c.k]} NF · ${pc(o.v[c.k], o.t)} do motivo${c.dica ? ' · ' + c.dica : ''} · clique para listar">${F.moeda(o.v[c.k])}</td>`
+            : '<td></td>').join('') +
+          `<td class="tot">${F.moeda(o.t)}</td><td class="pc">${pc(o.t, tot)}</td><td>${F.int(o.nt)}</td></tr>`; }).join('') +
+      `</tbody><tfoot><tr class="lin${ehSel(q, '*', '*') ? ' rsel' : ''}" data-q="${q}" data-m="*" title="Clique para listar todas as notas ${nome(q)}"><td class="esq" data-m="*" data-k="*">${q === 'em' ? 'Total geral' : 'Total ' + AG_Q[q].rot.toLowerCase()}</td>` +
+      cols.map(c => `<td class="v${ehSel(q, '*', c.k) ? ' sel' : ''}" data-m="*" data-k="${c.k}" title="${nFx[c.k] || 0} NF · clique para listar">${nFx[c.k] ? F.moeda(totFx[c.k]) : ''}</td>`).join('') +
+      `<td>${F.moeda(tot)}</td><td>100,0%</td><td>${F.int(nTot)}</td></tr>` +
+      `<tr class="pct"><td class="esq">Percentual</td>${cols.map(c => `<td>${nFx[c.k] ? pc(totFx[c.k], tot) : ''}</td>`).join('')}<td>100,0%</td><td></td><td></td></tr>` +
+      `</tfoot></table>`;
+  };
+  el.innerHTML = C.quadros.map(quadro).join('');
+  // clique: num valor = motivo × faixa; em qualquer outro ponto da linha = a linha inteira do quadro (Silvio 27/11/2026); 2º clique limpa
   el.querySelectorAll('tr.lin').forEach(tr => tr.onclick = ev => {
     const td = ev.target.closest('td[data-k]');
-    const s = {m:tr.dataset.m, k:td && td.dataset.k !== '*' && td.classList.contains('v') && td.textContent.trim() ? td.dataset.k : '*'};
-    _agSel = _agSel && _agSel.m === s.m && _agSel.k === s.k ? null : s;
-    pintarAging();
-    if(_agSel) $('agDet').scrollIntoView({behavior:'smooth', block:'start'}); });
-  pintarAgingDet();
+    const s = {q:tr.dataset.q, m:tr.dataset.m, k:td && td.dataset.k !== '*' && td.classList.contains('v') && td.textContent.trim() ? td.dataset.k : '*'};
+    C.sel = C.sel && C.sel.q === s.q && C.sel.m === s.m && C.sel.k === s.k ? null : s;
+    pintarAgCtx(C);
+    if(C.sel) agEl(C, 'Det').scrollIntoView({behavior:'smooth', block:'start'}); });
+  pintarAgingDet(C);
 }
 /* colunas do plano de ação na lista da seleção do aging (04/12/2026) — mesma leitura da fila, sem edição */
 const AG_COL = {
@@ -1114,16 +1173,16 @@ const AG_COL = {
       (j.complemento ? `<span style="font-size:11px;color:var(--cinza)">${escA(j.complemento)}</span>` : '') + celConfProt(r, j) +
       `<div class="rodape"><span class="quem">${quemTxt(j)}</span><button type="button" class="bhist" title="Quem incluiu, alterou ou excluiu — antes e depois">histórico</button></div></div>`; }
 };
-function agFiltraSel(){ if(!_agSel) return [];
-  return _agLinhas.filter(o => (_agSel.m === '*' || o.mot === _agSel.m) && (_agSel.k === '*' || o.fx === _agSel.k)); }
-function pintarAgingDet(){
-  const box = $('agDet'), sel = agFiltraSel();
+function agFiltraSel(C){ const S = C.sel; if(!S) return [];
+  return C.linhas.filter(o => o.q === S.q && (S.m === '*' || o.mot === S.m) && (S.k === '*' || o.fx === S.k)); }
+function pintarAgingDet(C){
+  const box = agEl(C, 'Det'), sel = agFiltraSel(C), _agSel = C.sel, idX = 'bXls' + C.p + 'Sel';
   if(!_agSel || !sel.length){ box.style.display = 'none'; return; }
-  const fx = _agSel.k === '*' ? 'todas as faixas' : AG_FX.find(c => c.k === _agSel.k).rot.toLowerCase();
+  const fx = _agSel.k === '*' ? `${AG_Q[_agSel.q].rot.toLowerCase()} · todas as faixas` : agFxRot(_agSel.k).toLowerCase();
   const tot = sel.reduce((t, o) => t + o.v, 0);
   box.style.display = '';
   box.innerHTML = `<h2 class="ag-dh"><span class="ag-dt">${_agSel.m === '*' ? 'Todos os motivos' : escA(_agSel.m)} · ${fx} <span>${F.int(sel.length)} notas · ${F.moeda(tot)} · ` +
-    `clique de novo na linha ou no valor para fechar</span></span><button class="bt" id="bXlsAgSel" title="Exporta só as notas desta seleção">Exportar seleção (Excel)</button></h2>` +
+    `clique de novo na linha ou no valor para fechar</span></span><button class="bt" id="${idX}" title="Exporta só as notas desta seleção">Exportar seleção (Excel)</button></h2>` +
     `<div class="corpo" style="overflow-x:auto"><table class="tbl"><thead><tr>` +
     `<th>NF</th><th>Emissão</th><th class="esq">Cliente</th><th>UF</th><th class="esq">Transportadora</th><th>Valor</th><th>Saldo em aberto</th>` +
     `<th>Vencimento</th><th>Dias vencidos</th><th>Dias úteis</th><th class="esq">Status roteirização</th><th class="esq">Protocolo</th>` +
@@ -1137,13 +1196,13 @@ function pintarAgingDet(){
         `<td class="esq">${AG_COL.just(x)}</td>` +
         `<td class="esq">${escA(respEf(x) || '—')}</td></tr>`; }).join('') + `</tbody></table></div>`;
   box.querySelectorAll('.just[data-ch] .bhist').forEach(b => b.onclick = () => abrirHistorico(b.closest('.just').dataset.ch));
-  $('bXlsAgSel').onclick = () => exportarAging(sel, `${_agSel.m === '*' ? 'todos os motivos' : _agSel.m} · ${fx}`);
+  $(idX).onclick = () => exportarAging(C, sel, `${_agSel.m === '*' ? 'todos os motivos' : _agSel.m} · ${fx}`);
 }
-function exportarAging(lista, selecao){
-  const modoV = $('agVal').value, base = Array.isArray(lista) ? lista : _agLinhas;
+function exportarAging(C, lista, selecao){
+  const modoV = agEl(C, 'Val').value, base = Array.isArray(lista) ? lista : C.linhas;
   const linhas = base.map(o => { const x = o.x, j = JUST.porNF[chNF(x)] || {};
     const dv = x.vencimento_real ? -diasAte(String(x.vencimento_real).slice(0,10)) : null;
-    return {mot:o.mot, just:rotJust(x), comp:j.complemento || '', fx:AG_FX.find(c => c.k === o.fx).rot, dv, nf:x.nf, serie:x.serie, filial:x.filial,
+    return {mot:o.mot, just:rotJust(x), comp:j.complemento || '', fx:agFxRot(o.fx), dv, nf:x.nf, serie:x.serie, filial:x.filial,
             emissao:x.emissao, cliente:x.cliente_nome, uf:x.uf, tr:x.transportadora, valor:x.valor_faturado, saldo:x.saldo_aberto,
             venc:x.vencimento_real, resp:respEf(x),
             // 04/12/2026: as colunas do plano de ação que a lista da seleção mostra (mesmos textos do Excel da Fila)
@@ -1151,10 +1210,10 @@ function exportarAging(lista, selecao){
             protSt:PROT.ok ? txtProt(x) : '', stPlano:JUST.ok && JUST.v008 ? (ST_POR_K[statusLinha(x)] || {}).rot || '' : '',
             conf:(h => h ? h.replace(/<[^>]+>/g, '') : '')(celConfProt(x, j.justificativa ? j : null)),
             quem:j.usuario ? `${j.usuario} · ${dtHora(j.updated_at)}` : ''}; });
-  exportarXLSX(`AMVOX_AGING_SEM_ENTREGA_${selecao ? 'SELECAO_' : ''}${hojeArq()}.xlsx`,
-    'Notas sem data de entrega — aging por motivo' + (selecao ? ' · seleção' : ''),
-    (selecao ? `Seleção: ${selecao} · ` : 'Base inteira do aging · ') +
-    `uma linha por NF · faixa = dias desde o vencimento real · quadro do app em ${modoV === 'saldo' ? 'saldo em aberto' : 'valor original da NF'} · mesmos filtros da tela`,
+  exportarXLSX(`AMVOX_${C.arq}_SEM_ENTREGA_${selecao ? 'SELECAO_' : ''}${hojeArq()}.xlsx`,
+    `Notas sem data de entrega — ${C.nome} por motivo` + (selecao ? ' · seleção' : ''),
+    (selecao ? `Seleção: ${selecao} · ` : `Base inteira do ${C.nome} · `) +
+    `uma linha por NF · ${C === AGC.log ? 'faixa = dias úteis desde a emissão da NF' : 'faixa = vencidos (dias desde o vencimento real) ou a vencer (dias até o vencimento)'} · quadro do app em ${modoV === 'saldo' ? 'saldo em aberto' : 'valor original da NF'} · mesmos filtros da tela`,
     [{t:'MOTIVO',k:'mot',w:48},{t:'JUSTIFICATIVA',k:'just',w:32},{t:'COMPLEMENTO',k:'comp',w:34},{t:'FAIXA',k:'fx',w:16},
      {t:'DIAS VENCIDOS',k:'dv',w:13},{t:'FILIAL',k:'filial',w:9},{t:'NF',k:'nf',w:12},{t:'SÉRIE',k:'serie',w:7},{t:'EMISSÃO',k:'emissao',w:12},
      {t:'CLIENTE',k:'cliente',w:36},{t:'UF',k:'uf',w:6},{t:'TRANSPORTADORA',k:'tr',w:28},{t:'VALOR ORIGINAL',k:'valor',w:16,tipo:'n'},
@@ -1686,16 +1745,17 @@ iniciarPagina(async () => {
   // abas Fila × Dash — a aba aberta fica no endereço (#dash) para voltar nela ao recarregar
   const abrirAba = a => {
     document.querySelectorAll('.abas button').forEach(b => b.classList.toggle('on', b.dataset.aba === a));
-    $('abaFila').hidden = a !== 'fila'; $('abaDash').hidden = a !== 'dash'; $('abaAging').hidden = a !== 'aging';
-    history.replaceState(null, '', a === 'dash' || a === 'aging' ? '#' + a : location.pathname + location.search);
+    $('abaFila').hidden = a !== 'fila'; $('abaDash').hidden = a !== 'dash'; $('abaAging').hidden = a !== 'aging'; $('abaAgLog').hidden = a !== 'aglog';
+    history.replaceState(null, '', a === 'dash' || a === 'aging' || a === 'aglog' ? '#' + a : location.pathname + location.search);
     pintarDica();
     if(a === 'dash') pintarPlanoStatus();          // colunas medem a largura do painel: redesenhar ao abrir o Dash
   };
   document.querySelectorAll('.abas button').forEach(b => b.onclick = () => abrirAba(b.dataset.aba));
   let _rz; addEventListener('resize', () => { clearTimeout(_rz); _rz = setTimeout(() => { if(!$('abaDash').hidden) pintarPlanoStatus(); }, 250); });
   pintar();
-  $('agVal').onchange = $('agMot').onchange = () => { _agSel = null; pintarAging(); };
-  $('bXlsAging').onclick = () => exportarAging();
-  abrirAba(location.hash === '#dash' ? 'dash' : location.hash === '#aging' ? 'aging' : 'fila');
+  Object.values(AGC).forEach(C => {
+    agEl(C, 'Val').onchange = agEl(C, 'Mot').onchange = () => { C.sel = null; pintarAgCtx(C); };
+    $(C.xls).onclick = () => exportarAging(C); });
+  abrirAba({'#dash':'dash', '#aging':'aging', '#aglog':'aglog'}[location.hash] || 'fila');
 });
 </script></body></html>

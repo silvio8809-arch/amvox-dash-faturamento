@@ -89,7 +89,47 @@ const quem = e => String(e || '').split('@')[0];
 const CIENCIA_DESDE = '2026-10-21';
 const ACEITE_LOG_DESDE = '2026-11-04T12:00:00-03:00';   // = prot_parametro ACEITE_LOG_DESDE (cobrança de aceite da LOG)
 const exigeCiencia = p => p.data >= CIENCIA_DESDE;
-const semCiencia = p => exigeCiencia(p) && !p.ciencia_em && p.horas_sem_ciencia !== null && +p.horas_sem_ciencia > PARAM_H;
+/* HORAS ÚTEIS (Silvio 10/12/2026): toda contagem de pendência de usuário conta SÓ o expediente da AMVOX — segunda a sexta,
+   07h às 17h (horário da Bahia), sem feriados nacionais e de Camaçari (o mesmo calendário dos dias úteis do dash).
+   Antes contava hora corrida: enviado sexta à tarde aparecia com 66 h de pendência na segunda. */
+const HU_INI = 7, HU_FIM = 17;
+const HU_FER = new Set(['01-01','04-21','05-01','09-07','10-12','11-02','11-15','11-20','12-25',     // nacionais
+                        '01-07','06-24','07-02','09-28']);                                          // Camaçari
+const _huMov = {};
+function huMoveis(ano){            // Carnaval (seg, ter), Sexta-feira Santa e Corpus Christi — pela Páscoa
+  if(_huMov[ano]) return _huMov[ano];
+  const a = ano % 19, b = Math.floor(ano / 100), c = ano % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25),
+        g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4,
+        l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451),
+        mes = Math.floor((h + l - 7 * m + 114) / 31), dia = ((h + l - 7 * m + 114) % 31) + 1;
+  const pas = Date.UTC(ano, mes - 1, dia), iso = n => new Date(pas + n * 864e5).toISOString().slice(0, 10);
+  return _huMov[ano] = new Set([iso(-48), iso(-47), iso(-2), iso(60)]);
+}
+const huDiaUtil = t => { const d = new Date(t), w = d.getUTCDay(), iso = d.toISOString().slice(0, 10);   // t já no relógio da Bahia
+  return w !== 0 && w !== 6 && !HU_FER.has(iso.slice(5)) && !huMoveis(d.getUTCFullYear()).has(iso); };
+/* horas de expediente entre dois instantes (UTC−3 fixo: a Bahia não tem horário de verão) */
+function horasUteis(de, ate){
+  if(!de) return null;
+  const BA = 3 * 36e5, a = new Date(de).getTime() - BA, b = (ate ? new Date(ate).getTime() : Date.now()) - BA;
+  if(!(b > a)) return 0;
+  let ms = 0;
+  for(let dia = Math.floor(a / 864e5) * 864e5; dia < b; dia += 864e5){
+    if(!huDiaUtil(dia)) continue;
+    const i = Math.max(a, dia + HU_INI * 36e5), f = Math.min(b, dia + HU_FIM * 36e5);
+    if(f > i) ms += f - i;
+  }
+  return ms / 36e5;
+}
+const fHU = h => h == null ? '—' : h < 1 ? Math.round(h * 60) + ' min úteis' : h.toLocaleString('pt-BR', {maximumFractionDigits:1}) + ' h úteis';
+const fHC = (de, ate) => { const h = ((ate ? new Date(ate) : new Date()) - new Date(de)) / 36e5;
+  return h < 1 ? Math.round(h * 60) + ' min' : h.toLocaleString('pt-BR', {maximumFractionDigits:1}) + ' h'; };
+const tituloHU = de => `Contado só no expediente: segunda a sexta, 07h às 17h, sem feriados · em horas corridas: ${fHC(de)}`;
+const hSemCiencia = p => !p.ciencia_em && p.enviado_em ? horasUteis(p.enviado_em) : null;
+const semCiencia = p => exigeCiencia(p) && !p.ciencia_em && p.horas_sem_ciencia !== null && hSemCiencia(p) > PARAM_H;
+/* aceite da LOG pendente (lembrete até 1 aceite da LOG — a leitura do Fiscal não encerra): mesma régua de horas úteis */
+const aceiteLogPendente = p => p.para_log && p.enviado_em && new Date(p.enviado_em) >= new Date(ACEITE_LOG_DESDE) &&
+  !(Array.isArray(p.aceites) && p.aceites.length);
+const semAceite = p => aceiteLogPendente(p) && horasUteis(p.enviado_em) > PARAM_H;
 const ROT_ST = {ENTREGUE:'Entregue', EM_TRANSITO:'Em trânsito / a expedir'};
 function celCiencia(p){
   if(!p.ciencia_em && !exigeCiencia(p)) return '<span class="nota" title="Enviado antes da central on-line existir">— anterior à central</span>';
@@ -101,8 +141,7 @@ function celCiencia(p){
       (mais > 0 ? `<div class="nota cie-mais" title="${esc(ls.map((l, i) => `${i + 1}º ${quem(l.usuario)} — ${fHora(l.em)} (${l.via === 'EMAIL' ? 'e-mail' : 'botão na aba'})`).join('\n'))}">+ ${mais} leitura(s): ${esc(ls.slice(1).map(l => quem(l.usuario)).join(', '))}</div>` : '') +
       ''; }
   /* botões "Dar ciência"/"+ minha ciência" saíram em 06/11/2026: o registro no app passou a ser o ACEITE, exclusivo da LOG (coluna ao lado) */
-  const h = +p.horas_sem_ciencia || 0;
-  return `<div class="${semCiencia(p) ? 'cie-atraso' : 'nota'}">${semCiencia(p) ? '⚠️ ' : ''}sem ciência há ${h < 1 ? Math.round(h * 60) + ' min' : h.toLocaleString('pt-BR', {maximumFractionDigits:1}) + ' h'}</div>` +
+  return `<div class="${semCiencia(p) ? 'cie-atraso' : 'nota'}" title="${tituloHU(p.enviado_em)}">${semCiencia(p) ? '⚠️ ' : ''}sem ciência há ${fHU(hSemCiencia(p))}</div>` +
     (p.lembrete_em ? `<div class="nota">📧 lembrete enviado ${fHora(p.lembrete_em)} (sem confirmação de leitura)</div>` : '');
 }
 /* ACEITE DA LOGÍSTICA (Silvio 06/11/2026, migração 023): o e-mail pede à LOG o aceite pela confirmação de leitura OU no app.
@@ -123,7 +162,8 @@ function celAceite(p){
   if(p.aceite_status === 'PARCIAL' && rp)
     return `<span class="reimp-am">⚠ Aceite parcial — ${F.int(rp.pendentes)} NF p/ reimpressão</span>` +
       `<div class="nota">NF ${esc(rp.docs)}${+rp.enviadas ? ` · ${F.int(rp.enviadas)} reimpressa(s) ✓` : ''}</div>` +
-      `<div class="nota">${esc(quem(rp.pedido_por))} · ${fHora(rp.pedido_em)}</div>` +
+      `<div class="nota">${esc(quem(rp.pedido_por))} · ${fHora(rp.pedido_em)}` +
+      (+rp.enviadas < +rp.pendentes && rp.pedido_em ? ` · <span title="${tituloHU(rp.pedido_em)}">pendente há ${fHU(horasUteis(rp.pedido_em))}</span>` : '') + `</div>` +
       (LOG ? `<button class="bt btmini btaceite" data-aceite="${esc(p.numero)}" data-final="1" title="A reimpressão chegou: encerra as pendências (o último status sobrepõe o anterior)">Aceito s/ pendências</button>` : '') +
       (EMISSOR && +rp.enviadas < +rp.pendentes ? `<button class="bt btmini" data-reenvio="${esc(p.numero)}" title="Marque as notas já enviadas à impressora da Logística">Reimpressão enviada</button>` : '');
   const aposReimp = p.aceite_status === 'TOTAL_APOS_REIMPRESSAO' ? '<div class="nota cie-ok" style="font-weight:600">sem pendências (após reimpressão)</div>' : '';
@@ -132,7 +172,8 @@ function celAceite(p){
   if(as.length) return `<span class="cie-ok">✓ ${esc(quem(as[0].usuario))}</span><div class="nota">${as[0].via === 'EMAIL' ? 'pela leitura do e-mail · ' : 'no app · '}${fHora(as[0].em)}</div>` +
     (as.length > 1 ? `<div class="nota cie-mais" title="${esc(as.map((a, i) => `${i + 1}º ${quem(a.usuario)} — ${fHora(a.em)} (${a.via === 'EMAIL' ? 'e-mail' : 'app'})`).join('\n'))}">+ ${as.length - 1} aceite(s): ${esc(as.slice(1).map(a => quem(a.usuario)).join(', '))}</div>` : '') +
     aposReimp + (eu ? bt(true) : '') + (LOG ? btPend : '');
-  return (LOG ? bt(false) + btPend : '') + `<div class="${semCiencia(p) ? 'cie-atraso' : 'nota'}">aguardando a Logística</div>`;
+  return (LOG ? bt(false) + btPend : '') + `<div class="${semAceite(p) ? 'cie-atraso' : 'nota'}"${p.enviado_em ? ` title="${tituloHU(p.enviado_em)}"` : ''}>` +
+    `${semAceite(p) ? '⚠️ ' : ''}aguardando a Logística${p.enviado_em ? ` há ${fHU(horasUteis(p.enviado_em))}` : ''}</div>`;
 }
 /* CONSULTA POR NOTA (Silvio 06/11/2026, caso NF 282773; migração 024): com a NF no filtro, mostra em que protocolo a nota
    está — ou POR QUE não está (venda à ordem, cancelada, apta/retida/segurada, ainda não liberada) — e a situação logística.
@@ -227,7 +268,7 @@ async function pintar(){
     {titulo:'Protocolos enviados', valor:F.int(l.length), nota:`${F.int(l.filter(p => p.tipo === 'MANUAL').length)} complementar(es)`},
     {titulo:'Notas liberadas', valor:F.int(nfs), nota:F.curto(tot) + ' com IPI'},
     {titulo:'Aguardando ciência', valor:F.int(sem.length), nota:F.curto(sem.reduce((s, p) => s + +p.valor, 0)) + ` · ${l.filter(exigeCiencia).length ? Math.round(100 * sem.length / l.filter(exigeCiencia).length) : 0}% dos protocolos desde 21/10`},
-    {titulo:`Sem ciência há mais de ${PARAM_H} h`, valor:F.int(atraso.length), alerta:atraso.length > 0, nota:F.curto(atraso.reduce((s, p) => s + +p.valor, 0))},
+    {titulo:`Sem ciência há mais de ${PARAM_H} h úteis`, valor:F.int(atraso.length), alerta:atraso.length > 0, nota:F.curto(atraso.reduce((s, p) => s + +p.valor, 0))},
     {titulo:'Pendências de reimpressão', valor:F.int(pendR.length), alerta:pendR.length > 0,
      nota:`${F.int(pendR.reduce((s, p) => s + +p.reimp.pendentes, 0))} NF · aceite parcial da Logística`},
   ]);
