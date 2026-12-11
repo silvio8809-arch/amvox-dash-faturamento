@@ -48,7 +48,11 @@ GFE AS (
             MAX(NULLIF(GW.GWU_CDTRP,''))   TRANSPORTADOR_GFE, -- GWU_NMTRP existe no SX3 mas NAO na tabela fisica
             -- nome real da transportadora: GU3010 e o cadastro de emitentes do GFE.
             -- GWU_NMTRP nao existe fisicamente, por isso o join pelo codigo.
-            MAX(NULLIF(RTRIM(U3.GU3_NMFAN),'')) TRANSP_NOME_GFE
+            MAX(NULLIF(RTRIM(U3.GU3_NMFAN),'')) TRANSP_NOME_GFE,
+            -- OCORRÊNCIA registrada pela LOG no TOTVS (tela "Registrar Atraso" do GFE; Larissa/LOG 11/12/2026):
+            -- motivo = tabela WU da SX5; observação = memo (varbinary). Pedido de devolução entra como 05 OUTROS + texto.
+            MAX(NULLIF(RTRIM(GW.GWU_XMOTAT),''))  MOT_ATRASO,
+            MAX(CASE WHEN GW.GWU_XMOTAT <> '' THEN CAST(CAST(GW.GWU_XOBS AS VARBINARY(MAX)) AS VARCHAR(1000)) END) OBS_ATRASO
     FROM    GWU010 GW
     LEFT JOIN GU3010 U3 ON U3.D_E_L_E_T_ = ''
                        AND LTRIM(RTRIM(U3.GU3_CDEMIT)) = LTRIM(RTRIM(GW.GWU_CDTRP))
@@ -146,6 +150,11 @@ SELECT
         RG.REGRA                                                   REGRA_ESPECIAL,   -- SINISTRO | FUNCIONARIO | NULL
         G.DT_PREVISTA                                              DT_PREVISTA,
         G.DT_PREVISTA_ORIG                                         DT_PREVISTA_ORIG,
+        -- ---------- ocorrência do TOTVS (GFE "Registrar Atraso") → dash_nf_ocorrencia ----------
+        G.MOT_ATRASO                                               MOT_ATRASO,
+        (SELECT TOP 1 RTRIM(X5.X5_DESCRI) FROM SX5010 X5
+          WHERE X5.D_E_L_E_T_ = '' AND X5.X5_TABELA = 'WU' AND RTRIM(X5.X5_CHAVE) = G.MOT_ATRASO) MOT_ATRASO_DESC,
+        G.OBS_ATRASO                                               OBS_ATRASO,
         -- ---------- roteirização (romaneio do GFE) ----------
         R.ROMANEIO                                                 ROMANEIO,
         R.ROM_SIT                                                  ROMANEIO_SIT,

@@ -61,6 +61,10 @@ MANIFESTO = [
          varredura="orfas", essencial=False),
     dict(tabela="dash_auditoria",   conflito="auditoria,teste,chave", data=None,
          varredura="rodada", essencial=False),
+    # 11/12/2026 (pedido da LOG): ocorrência de atraso/devolução registrada no TOTVS (GFE "Registrar Atraso") — migração 036.
+    # Tabela pequena à parte (só notas COM ocorrência): na dash_nf_saida mudaria o hash das 22 mil notas (tráfego).
+    dict(tabela="dash_nf_ocorrencia", conflito="filial,nf,serie", data="emissao",
+         varredura="orfas", essencial=False),
 ]
 
 
@@ -341,6 +345,19 @@ def monta_nf(reg):
         regra_especial=reg.get("REGRA_ESPECIAL") or None,   # SINISTRO | FUNCIONARIO — só marca
         valor_devolvido=None, devolucao_em_aberto=None,     # preenchidos no pós-processo
         **romaneio_de(reg),                                 # roteirização (14/10/2026)
+        updated_at=dt.datetime.now(dt.timezone.utc).isoformat(),
+    )
+
+
+def monta_ocorr(reg):
+    """Ocorrência que a Logística registra no TOTVS (GFE, tela "Registrar Atraso": GWU_XMOTAT + GWU_XOBS; motivo pela
+    tabela WU da SX5). Pedido de devolução entra como 05 OUTROS + observação. Migração 036 (11/12/2026)."""
+    obs = re.sub(r"\s+", " ", (reg.get("OBS_ATRASO") or "").replace("\x00", "")).strip()
+    return dict(
+        filial=reg["FILIAL"], nf=reg["NF"], serie=reg["SERIE"], emissao=d(reg["EMISSAO"]),
+        motivo_cod=(reg.get("MOT_ATRASO") or "").strip() or None,
+        motivo=(reg.get("MOT_ATRASO_DESC") or "").strip() or None,
+        observacao=obs[:1000] or None,
         updated_at=dt.datetime.now(dt.timezone.utc).isoformat(),
     )
 
@@ -1191,6 +1208,7 @@ def main():
     try:
         nf_bruto, dev_bruto, vl_bruto, vo_bruto, vor_bruto, voi_bruto = info
         nfs  = [monta_nf(r) for r in nf_bruto]
+        ocs  = [monta_ocorr(r) for r in nf_bruto if (r.get("MOT_ATRASO") or "").strip()]   # 036 (11/12/2026)
         devs = [monta_dev(r) for r in dev_bruto]
         vls  = [monta_vl(r) for r in vl_bruto]
         idx  = indice_referencia(vor_bruto)
@@ -1246,10 +1264,11 @@ def main():
     sem_entrega = [n for n in nfs if n["faixa_entrega"]]
     saldo = sum(n["saldo_aberto"] or 0 for n in sem_entrega)
     log(f"fila de cobrança: {len(sem_entrega)} NF sem entrega, R$ {saldo:,.2f} em aberto")
+    log(f"ocorrências do TOTVS (GFE \"Registrar Atraso\"): {len(ocs)} NF")
 
     # o que vai para cada tabela do MANIFESTO
     dados = {"dash_nf_saida": nfs, "dash_devolucao": devs, "dash_venda_linha": vls,
-             "dash_vo_remessa": vos, "dash_auditoria": auds}
+             "dash_vo_remessa": vos, "dash_auditoria": auds, "dash_nf_ocorrencia": ocs}
     assert set(dados) == {m["tabela"] for m in MANIFESTO}, "MANIFESTO e main() fora de sincronia"
 
     # 3b. Estrutura: o banco tem as colunas que este código manda? (leitura; roda também no dry-run)

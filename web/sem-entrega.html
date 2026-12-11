@@ -46,6 +46,9 @@
   .just .cprot.ok{background:#E6F4EE;color:#14603F}
   .stdesde{white-space:nowrap}
   .stdesde.acima{color:var(--vinho);font-weight:700}
+  .ocor{font-size:11px;line-height:1.3;min-width:150px;max-width:240px}
+  .ocor b{display:block;color:var(--vinho);font-weight:700}
+  .ocor span{display:block;color:var(--cinza)}
   #justFundo{position:fixed;inset:0;background:rgba(18,18,20,.55);display:none;align-items:flex-start;justify-content:center;z-index:200;padding:6vh 12px}
   #justFundo.aberto{display:flex}
   #justCaixa{background:#fff;border-radius:12px;max-width:560px;width:100%;max-height:84vh;overflow:auto;box-shadow:0 18px 50px rgba(0,0,0,.3)}
@@ -126,6 +129,12 @@
   .ag td.tot{font-weight:600} .ag td.pc{color:var(--cinza);font-weight:600}
   .ag td.f3{color:#9A5B00} .ag td.f4{color:var(--vermelho);font-weight:600}
   .ag tr.semj td.esq{color:var(--cinza);font-style:italic}
+  /* 036 (11/12/2026): ocorrência do TOTVS abaixo do motivo, aberta pelo "+" */
+  .ag .ag-mais{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin-right:6px;padding:0;border:1px solid var(--laranja);border-radius:4px;background:#fff;color:var(--laranja);font:700 13px/1 inherit;cursor:pointer;vertical-align:middle}
+  .ag .ag-mais:hover{background:var(--laranja);color:#fff}
+  .ag tr.sub td{background:#FBFBFD;font-size:12px;padding-top:5px;padding-bottom:5px}
+  .ag tr.sub td.esq{padding-left:38px;color:#5B4A00} .ag tr.sub td.esq i{font-style:normal;color:var(--cinza)}
+  .ag tr.sub.semoc td.esq{color:var(--cinza);font-style:italic}
   .ag tfoot td{background:#F7F9FC;font-weight:700;border-top:2px solid var(--borda)}
   .ag tfoot tr.pct td{background:var(--navy);color:#fff;font:600 11px var(--cond);letter-spacing:.1em}
   .ag .cj{font-weight:600} .ag .cc{color:var(--cinza)}
@@ -250,6 +259,7 @@
     <option value="">Todos</option><option value="0-3">até 3 dias úteis</option><option value="4-7">4 a 7 dias úteis</option>
     <option value="8-10">8 a 10 dias úteis</option><option value="11-35">11 a 35 dias úteis</option><option value="36-">acima de 35 dias úteis</option>
     <option value="__regua">acima da régua da cobrança THOR</option></select></div>
+  <div class="campo"><label>Ocorrência TOTVS</label><select id="fOc" title="Atraso / devolução registrados pela Logística no TOTVS (GFE · Registrar Atraso)"><option value="">Todas</option></select></div>
   <div class="acoes"><button class="bt pri" id="bAplicar">Aplicar</button><button class="bt" id="bXls">Exportar Excel</button><button class="bt" id="bXlsHist" title="Todas as inclusões, alterações e exclusões do plano de ação (justificativa, observações e anexos), com antes e depois">Exportar histórico</button></div>
 </div>
 <main>
@@ -511,6 +521,34 @@ const casaStT = (ft, x) => {
   const n = stDu(x); if(n == null) return false;
   const [de, ate] = ft.split('-'); return n >= +de && (ate === '' || n <= +ate);
 };
+/* 036 (pedido da LOG — Larissa, 11/12/2026): OCORRÊNCIA registrada no TOTVS, tela "Registrar Atraso" do GFE (a mesma que
+   o SFA mostra): motivo (tabela WU da SX5: cliente mudou endereço, rota itinerante, questões financeiras, carga retida,
+   outros) + observação. Pedido de devolução entra como "OUTROS" + texto. O ETL grava em dash_nf_ocorrencia (só as notas
+   COM ocorrência); a tela lê pela cópia local + delta (regra de tráfego). */
+const OCO = {ok:false, porNF:{}};
+async function carregarOcorr(){
+  try { const l = await tudoCache('dash_nf_ocorrencia', '*', 'filial,nf,serie');
+        OCO.porNF = Object.fromEntries(l.map(o => [chNF(o), o])); OCO.ok = true; }
+  catch(_){ OCO.ok = false; OCO.porNF = {}; }                  // migração 036 ainda não rodada → "indisponível"
+}
+const ocDe = r => OCO.porNF[chNF(r)];
+const ocRot = o => o ? (o.motivo || o.motivo_cod || '').replace(/^ATRASO\s*-\s*/i, '').trim() : '';
+function celOcorr(r){
+  if(!OCO.ok) return indisp('036_nf_ocorrencia_gfe.sql');
+  const o = ocDe(r); if(!o) return '';
+  const obs = o.observacao || '';
+  const tit = `Ocorrência registrada no TOTVS (GFE · Registrar Atraso)\nMotivo: ${o.motivo_cod || ''} ${o.motivo || ''}` +
+              (obs ? `\nObservação: ${obs}` : '');
+  return `<div class="ocor" title="${escA(tit)}"><b>${escA(ocRot(o))}</b>` +
+         (obs ? `<span>${escA(obs.length > 70 ? obs.slice(0, 70) + '…' : obs)}</span>` : '') + '</div>';
+}
+const casaOc = (fo, x) => !fo || (fo === '__com' ? !!ocDe(x) : fo === '__sem' ? !ocDe(x) : ocRot(ocDe(x)) === fo);
+function montaFiltroOc(){
+  const atual = $('fOc').value, mot = [...new Set(Object.values(OCO.porNF).map(ocRot).filter(Boolean))].sort();
+  $('fOc').innerHTML = '<option value="">Todas</option><option value="__com">Com ocorrência</option><option value="__sem">Sem ocorrência</option>' +
+    mot.map(m => `<option value="${escA(m)}">${escA(m)}</option>`).join('');
+  if([...$('fOc').options].some(o => o.value === atual)) $('fOc').value = atual;
+}
 /* 028: cadastro da lista pela coordenadora / gerente de Logística (RPC com trava no banco) */
 function fecharJustCad(){ const f = document.getElementById('justFundo'); if(f) f.classList.remove('aberto'); }
 function abrirJustCad(){
@@ -993,6 +1031,7 @@ const COLS = [
   {k:'vencimento_real', t:'Vencimento', fmt:F.data},
   {k:'dias_sem_entrega', t:'Dias úteis', html:r => `<span class="et ${clsFx(r)}" title="Dias úteis desde a emissão (sem sábado, domingo e feriados nacionais e de Camaçari)">${r.dias_sem_entrega} d.u.</span>`},
   {k:'_rot',  t:'Status roteirização', esq:true, html:celRot, grupo:'Plano de ação'},
+  {k:'_oc',   t:'Ocorrência TOTVS', esq:true, html:celOcorr, grupo:'Plano de ação'},
   {k:'_prot', t:'Protocolo',     esq:true, html:celProt, grupo:'Plano de ação'},
   {k:'_stord', t:'Status',       esq:true, html:celStatus, grupo:'Plano de ação'},
   {k:'_just', t:'Justificativa', esq:true, html:celJust, grupo:'Plano de ação'},
@@ -1012,8 +1051,8 @@ const casaJust = (fj, x) => {
 };
 function filtrar(){
   const fx = $('fFaixa').value, uf = $('fUf').value, tr = $('fTr').value,
-        cli = $('fCli').value.trim().toLowerCase(), nf = termoNF(), fj = $('fJust').value, ft = $('fStT').value;
-  return CACHE.nfs.filter(x => x.faixa_entrega && casaJust(fj, x) && casaStT(ft, x) && x.status !== 'CANCELADA' && dentroPeriodo(x) && casaNF(nf, x.nf) &&
+        cli = $('fCli').value.trim().toLowerCase(), nf = termoNF(), fj = $('fJust').value, ft = $('fStT').value, fo = $('fOc').value;
+  return CACHE.nfs.filter(x => x.faixa_entrega && casaJust(fj, x) && casaStT(ft, x) && casaOc(fo, x) && x.status !== 'CANCELADA' && dentroPeriodo(x) && casaNF(nf, x.nf) &&
     (!fx || fxDe(x) === fx) && (!uf || x.uf === uf) &&
     (!tr || (x.transportadora||'—') === tr) &&
     (!cli || (x.cliente_nome||'').toLowerCase().includes(cli)));
@@ -1054,7 +1093,7 @@ function pintar(){
   $('tSub').textContent = `${F.int(l.length)} notas · ${F.curto(totSaldo)} em aberto`;
   _nFila = l.length; _vFila = totSaldo; pintarDica();
   l.forEach(x => { const j = JUST.porNF[chNF(x)] || {};      // permite ordenar pelas colunas do plano
-    x._just = rotJust(x); x._stdu = stDu(x); x._resp = respEf(x); x._prazo = j.prazo || ''; x._stord = ordStatus(x); x._rot = ordRot(x); x._prot = ordProt(x); });
+    x._just = rotJust(x); x._stdu = stDu(x); x._oc = ocRot(ocDe(x)); x._resp = respEf(x); x._prazo = j.prazo || ''; x._stord = ordStatus(x); x._rot = ordRot(x); x._prot = ordProt(x); });
   TAB ? TAB.dados(l) : (TAB = new Tabela({alvo:'tabela', colunas:COLS, linhas:l, ordem:'dias_sem_entrega', porPagina:40,
     aoClicar:r => selAlterna('cliente', r.cliente_nome||'—'), aoPintar:ligarJust}));
   const cli = {}; filtraSel(base,'cliente').forEach(x => cli[x.cliente_nome||'—'] = (cli[x.cliente_nome||'—']||0)+1);
@@ -1119,8 +1158,8 @@ const agQDe = k => (AG_FX.find(c => c.k === k) || {}).q || 'av';
 const agMotDe = (x, modo) => { const j = JUST.porNF[chNF(x)] || {}, base = rotJust(x), c = (j.complemento || '').trim();
   return modo === 'comp' && c && base !== SEM_JUST ? `${base} | ${c}` : (modo === 'comp' && c ? c : base); };
 const AGC = {
-  venc:{p:'ag',  quadros:['vc','av'], fxDe:agFxDe,  xls:'bXlsAging', arq:'AGING',     nome:'aging',     sel:null, linhas:[], fMot:new Set()},
-  log: {p:'agl', quadros:['em'],      fxDe:agFxEmi, xls:'bXlsAgLog', arq:'AGING_LOG', nome:'aging LOG', sel:null, linhas:[], fMot:new Set()}};
+  venc:{p:'ag',  quadros:['vc','av'], fxDe:agFxDe,  xls:'bXlsAging', arq:'AGING',     nome:'aging',     sel:null, linhas:[], fMot:new Set(), abertos:new Set()},
+  log: {p:'agl', quadros:['em'],      fxDe:agFxEmi, xls:'bXlsAgLog', arq:'AGING_LOG', nome:'aging LOG', sel:null, linhas:[], fMot:new Set(), abertos:new Set()}};
 /* FILTRO DE MOTIVOS (Silvio 10/12/2026): o usuário escolhe 1 ou vários motivos (pela justificativa, sem o complemento) para
    "limpar" o quadro; nada marcado = todos. Vale para o quadro, a lista do clique e o Excel. */
 function pintarFiltroMot(C, base){
@@ -1150,7 +1189,7 @@ function pintarAgCtx(C){
   const l0 = filtraSel(filtrar());
   pintarFiltroMot(C, l0);
   const l = C.fMot.size ? l0.filter(x => C.fMot.has(rotJust(x))) : l0;
-  C.linhas = l.map(x => { const fx = C.fxDe(x); return {x, mot:agMotDe(x, modoM), fx, q:agQDe(fx), v:val(x)}; });
+  C.linhas = l.map(x => { const fx = C.fxDe(x); return {x, mot:agMotDe(x, modoM), oc:ocRot(ocDe(x)), fx, q:agQDe(fx), v:val(x)}; });
   const totG = C.linhas.reduce((t, o) => t + o.v, 0);
   agEl(C, 'Sub').textContent = `${F.int(C.linhas.length)} notas · ${F.curto(totG)} · ${modoV === 'saldo' ? 'saldo em aberto' : 'valor original da NF'}` +
     (C.fMot.size ? ` · filtro: ${C.fMot.size} motivo(s)` : '');
@@ -1158,14 +1197,16 @@ function pintarAgCtx(C){
   const pc = (v, t) => t ? (100 * v / t).toFixed(1).replace('.', ',') + '%' : '—';
   const celMot = m => { const [j, ...c] = m.split(' | ');
     return c.length ? `<span class="cj">${escA(j)}</span> <span class="cc">| ${escA(c.join(' | '))}</span>` : `<span class="cj">${escA(m)}</span>`; };
-  const S = C.sel, ehSel = (q, m, k) => S && S.q === q && S.m === m && S.k === k;
+  const S = C.sel, ehSel = (q, m, k, oc = null) => S && S.q === q && S.m === m && S.k === k && (S.o ?? null) === oc;
   const nome = q => q === 'vc' ? 'vencidas' : q === 'av' ? 'a vencer' : 'do aging LOG';
   // um quadro por situação (Silvio 10/12/2026): Aging = VENCIDOS em cima e A VENCER embaixo · Aging LOG = um quadro pela emissão; % = sobre o total do quadro
   const quadro = q => {
     const base = C.linhas.filter(o => o.q === q);
     const g = {}, totFx = {}, nFx = {}; let tot = 0, nTot = 0;
-    base.forEach(o => { const m = g[o.mot] ||= {v:{}, n:{}, t:0, nt:0};
+    base.forEach(o => { const m = g[o.mot] ||= {v:{}, n:{}, t:0, nt:0, sub:{}};
       m.v[o.fx] = (m.v[o.fx] || 0) + o.v; m.n[o.fx] = (m.n[o.fx] || 0) + 1; m.t += o.v; m.nt++;
+      const sb = m.sub[o.oc] ||= {v:{}, n:{}, t:0, nt:0};                                   // ocorrência do TOTVS ('' = sem)
+      sb.v[o.fx] = (sb.v[o.fx] || 0) + o.v; sb.n[o.fx] = (sb.n[o.fx] || 0) + 1; sb.t += o.v; sb.nt++;
       totFx[o.fx] = (totFx[o.fx] || 0) + o.v; nFx[o.fx] = (nFx[o.fx] || 0) + 1; tot += o.v; nTot++; });
     const cab = `<h3 class="ag-q ag-q-${q}">${AG_Q[q].rot} <span>${F.int(nTot)} notas · ${F.moeda(tot)}` +
       `${C.quadros.length > 1 ? ` · ${pc(tot, totG)} do aging` : ''} · ${AG_Q[q].dica}</span></h3>`;
@@ -1180,13 +1221,21 @@ function pintarAgCtx(C){
       sv.map(c => `<th class="sv" rowspan="2">${c.rot}</th>`).join('') +
       `<th rowspan="2">Total</th><th rowspan="2">%</th><th rowspan="2">NF</th></tr>` +
       `<tr>${fx.map(c => `<th${c.dica ? ` title="${c.dica}"` : ''}>${c.rot}</th>`).join('')}</tr></thead><tbody>` +
-      mots.map(m => { const o = g[m];
-        return `<tr class="lin${m === SEM_JUST ? ' semj' : ''}${ehSel(q, m, '*') ? ' rsel' : ''}" data-q="${q}" data-m="${escA(m)}" title="Clique na linha para listar as ${o.nt} notas deste motivo; num valor, só as da faixa">` +
-          `<td class="esq${ehSel(q, m, '*') ? ' sel' : ''}" data-m="${escA(m)}" data-k="*">${celMot(m)}</td>` +
-          cols.map(c => o.v[c.k] != null
-            ? `<td class="v ${c.f || ''}${ehSel(q, m, c.k) ? ' sel' : ''}" data-m="${escA(m)}" data-k="${c.k}" title="${o.n[c.k]} NF · ${pc(o.v[c.k], o.t)} do motivo${c.dica ? ' · ' + c.dica : ''} · clique para listar">${F.moeda(o.v[c.k])}</td>`
+      mots.map(m => { const o = g[m], ocs = Object.keys(o.sub).filter(Boolean).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+        const ch = `${q}|${m}`, aberto = ocs.length && C.abertos.has(ch);
+        const mais = ocs.length ? `<button type="button" class="ag-mais" data-ab="${escA(ch)}" title="${aberto ? 'Fechar' : 'Ver'} as ocorrências do TOTVS deste motivo">${aberto ? '−' : '+'}</button>` : '';
+        const linha = (cls, oc, rot, d, tit) => `<tr class="lin${cls}${ehSel(q, m, '*', oc) ? ' rsel' : ''}" data-q="${q}" data-m="${escA(m)}"${oc != null ? ` data-o="${escA(oc)}"` : ''} title="${tit}">` +
+          `<td class="esq${ehSel(q, m, '*', oc) ? ' sel' : ''}" data-m="${escA(m)}" data-k="*">${rot}</td>` +
+          cols.map(c => d.v[c.k] != null
+            ? `<td class="v ${c.f || ''}${ehSel(q, m, c.k, oc) ? ' sel' : ''}" data-m="${escA(m)}" data-k="${c.k}" title="${d.n[c.k]} NF · ${pc(d.v[c.k], d.t)} do ${oc != null ? 'grupo' : 'motivo'}${c.dica ? ' · ' + c.dica : ''} · clique para listar">${F.moeda(d.v[c.k])}</td>`
             : '<td></td>').join('') +
-          `<td class="tot">${F.moeda(o.t)}</td><td class="pc">${pc(o.t, tot)}</td><td>${F.int(o.nt)}</td></tr>`; }).join('') +
+          `<td class="tot">${F.moeda(d.t)}</td><td class="pc">${pc(d.t, tot)}</td><td>${F.int(d.nt)}</td></tr>`;
+        let h = linha(m === SEM_JUST ? ' semj' : '', null, mais + celMot(m), o, `Clique na linha para listar as ${o.nt} notas deste motivo; num valor, só as da faixa${ocs.length ? ' · + = ocorrências do TOTVS' : ''}`);
+        if(aberto){
+          ocs.forEach(oc => { h += linha(' sub', oc, `↳ TOTVS: ${escA(oc)}`, o.sub[oc], `Ocorrência registrada no TOTVS (tela Registrar Atraso) · ${o.sub[oc].nt} NF`); });
+          if(o.sub['']) h += linha(' sub semoc', '', '↳ sem ocorrência no TOTVS', o.sub[''], `${o.sub[''].nt} NF sem ocorrência no TOTVS`);
+        }
+        return h; }).join('') +
       `</tbody><tfoot><tr class="lin${ehSel(q, '*', '*') ? ' rsel' : ''}" data-q="${q}" data-m="*" title="Clique para listar todas as notas ${nome(q)}"><td class="esq" data-m="*" data-k="*">${q === 'em' ? 'Total geral' : 'Total ' + AG_Q[q].rot.toLowerCase()}</td>` +
       cols.map(c => `<td class="v${ehSel(q, '*', c.k) ? ' sel' : ''}" data-m="*" data-k="${c.k}" title="${nFx[c.k] || 0} NF · clique para listar">${nFx[c.k] ? F.moeda(totFx[c.k]) : ''}</td>`).join('') +
       `<td>${F.moeda(tot)}</td><td>100,0%</td><td>${F.int(nTot)}</td></tr>` +
@@ -1196,9 +1245,11 @@ function pintarAgCtx(C){
   el.innerHTML = C.quadros.map(quadro).join('');
   // clique: num valor = motivo × faixa; em qualquer outro ponto da linha = a linha inteira do quadro (Silvio 27/11/2026); 2º clique limpa
   el.querySelectorAll('tr.lin').forEach(tr => tr.onclick = ev => {
+    const bm = ev.target.closest('.ag-mais');
+    if(bm){ ev.stopPropagation(); const ch = bm.dataset.ab; C.abertos.has(ch) ? C.abertos.delete(ch) : C.abertos.add(ch); pintarAgCtx(C); return; }
     const td = ev.target.closest('td[data-k]');
-    const s = {q:tr.dataset.q, m:tr.dataset.m, k:td && td.dataset.k !== '*' && td.classList.contains('v') && td.textContent.trim() ? td.dataset.k : '*'};
-    C.sel = C.sel && C.sel.q === s.q && C.sel.m === s.m && C.sel.k === s.k ? null : s;
+    const s = {q:tr.dataset.q, m:tr.dataset.m, o:tr.dataset.o ?? null, k:td && td.dataset.k !== '*' && td.classList.contains('v') && td.textContent.trim() ? td.dataset.k : '*'};
+    C.sel = C.sel && C.sel.q === s.q && C.sel.m === s.m && C.sel.k === s.k && (C.sel.o ?? null) === s.o ? null : s;
     pintarAgCtx(C);
     if(C.sel) agEl(C, 'Det').scrollIntoView({behavior:'smooth', block:'start'}); });
   pintarAgingDet(C);
@@ -1214,25 +1265,26 @@ const AG_COL = {
       `<div class="rodape"><span class="quem">${quemTxt(j)}</span><button type="button" class="bhist" title="Quem incluiu, alterou ou excluiu — antes e depois">histórico</button></div></div>`; }
 };
 function agFiltraSel(C){ const S = C.sel; if(!S) return [];
-  return C.linhas.filter(o => o.q === S.q && (S.m === '*' || o.mot === S.m) && (S.k === '*' || o.fx === S.k)); }
+  return C.linhas.filter(o => o.q === S.q && (S.m === '*' || o.mot === S.m) && (S.k === '*' || o.fx === S.k) && (S.o == null || o.oc === S.o)); }
 function pintarAgingDet(C){
   const box = agEl(C, 'Det'), sel = agFiltraSel(C), _agSel = C.sel, idX = 'bXls' + C.p + 'Sel';
   if(!_agSel || !sel.length){ box.style.display = 'none'; return; }
-  const fx = _agSel.k === '*' ? `${AG_Q[_agSel.q].rot.toLowerCase()} · todas as faixas` : agFxRot(_agSel.k).toLowerCase();
+  const fx = (_agSel.k === '*' ? `${AG_Q[_agSel.q].rot.toLowerCase()} · todas as faixas` : agFxRot(_agSel.k).toLowerCase()) +
+    (_agSel.o == null ? '' : _agSel.o ? ` · TOTVS: ${_agSel.o}` : ' · sem ocorrência no TOTVS');
   const tot = sel.reduce((t, o) => t + o.v, 0);
   box.style.display = '';
   box.innerHTML = `<h2 class="ag-dh"><span class="ag-dt">${_agSel.m === '*' ? 'Todos os motivos' : escA(_agSel.m)} · ${fx} <span>${F.int(sel.length)} notas · ${F.moeda(tot)} · ` +
     `clique de novo na linha ou no valor para fechar</span></span><button class="bt" id="${idX}" title="Exporta só as notas desta seleção">Exportar seleção (Excel)</button></h2>` +
     `<div class="corpo" style="overflow-x:auto"><table class="tbl"><thead><tr>` +
     `<th>NF</th><th>Emissão</th><th class="esq">Cliente</th><th>UF</th><th class="esq">Transportadora</th><th>Valor</th><th>Saldo em aberto</th>` +
-    `<th>Vencimento</th><th>Dias vencidos</th><th>Dias úteis</th><th class="esq">Status roteirização</th><th class="esq">Protocolo</th>` +
+    `<th>Vencimento</th><th>Dias vencidos</th><th>Dias úteis</th><th class="esq">Status roteirização</th><th class="esq">Ocorrência TOTVS</th><th class="esq">Protocolo</th>` +
     `<th class="esq">Status</th><th class="esq">Justificativa</th><th class="esq">Responsável</th></tr></thead><tbody>` +
     sel.sort((a, b) => (b.v - a.v)).map(({x}) => { const dv = x.vencimento_real ? -diasAte(String(x.vencimento_real).slice(0,10)) : null;
       return `<tr><td>${escA(x.nf)}</td><td>${F.data(x.emissao)}</td><td class="esq">${escA(x.cliente_nome || '—')}</td><td>${escA(x.uf || '')}</td>` +
         `<td class="esq">${escA(x.transportadora || '—')}</td><td>${F.moeda(x.valor_faturado)}</td><td>${F.moeda(x.saldo_aberto)}</td>` +
         `<td>${x.vencimento_real ? F.data(x.vencimento_real) : '—'}</td><td>${dv == null ? '—' : dv < 0 ? `vence em ${-dv} d` : `${dv} d`}</td>` +
         // Silvio 04/12/2026: as colunas do plano de ação da FILA DE AÇÃO também aqui (só leitura — editar continua na fila)
-        `<td>${AG_COL.du(x)}</td><td class="esq">${celRot(x)}</td><td class="esq">${celProt(x)}</td><td class="esq">${celStatus(x)}</td>` +
+        `<td>${AG_COL.du(x)}</td><td class="esq">${celRot(x)}</td><td class="esq">${celOcorr(x)}</td><td class="esq">${celProt(x)}</td><td class="esq">${celStatus(x)}</td>` +
         `<td class="esq">${AG_COL.just(x)}</td>` +
         `<td class="esq">${escA(respEf(x) || '—')}</td></tr>`; }).join('') + `</tbody></table></div>`;
   box.querySelectorAll('.just[data-ch] .bhist').forEach(b => b.onclick = () => abrirHistorico(b.closest('.just').dataset.ch));
@@ -1247,6 +1299,7 @@ function exportarAging(C, lista, selecao){
             venc:x.vencimento_real, resp:respEf(x),
             // 04/12/2026: as colunas do plano de ação que a lista da seleção mostra (mesmos textos do Excel da Fila)
             du:x.dias_sem_entrega, rot:'romaneio' in x ? txtRot(x) : '', prot:(protDe(x) || {}).protocolo || '',
+            oc:ocRot(ocDe(x)), ocObs:(ocDe(x) || {}).observacao || '',
             protSt:PROT.ok ? txtProt(x) : '', stPlano:JUST.ok && JUST.v008 ? (ST_POR_K[statusLinha(x)] || {}).rot || '' : '',
             conf:(h => h ? h.replace(/<[^>]+>/g, '') : '')(celConfProt(x, j.justificativa ? j : null)),
             quem:j.usuario ? `${j.usuario} · ${dtHora(j.updated_at)}` : ''}; });
@@ -1259,7 +1312,7 @@ function exportarAging(C, lista, selecao){
      {t:'DIAS VENCIDOS',k:'dv',w:13},{t:'FILIAL',k:'filial',w:9},{t:'NF',k:'nf',w:12},{t:'SÉRIE',k:'serie',w:7},{t:'EMISSÃO',k:'emissao',w:12},
      {t:'CLIENTE',k:'cliente',w:36},{t:'UF',k:'uf',w:6},{t:'TRANSPORTADORA',k:'tr',w:28},{t:'VALOR ORIGINAL',k:'valor',w:16,tipo:'n'},
      {t:'SALDO EM ABERTO',k:'saldo',w:16,tipo:'n'},{t:'VENCIMENTO',k:'venc',w:13},
-     {t:'DIAS ÚTEIS SEM ENTREGA',k:'du',w:14,tipo:'n'},{t:'STATUS ROTEIRIZAÇÃO',k:'rot',w:40},{t:'PROTOCOLO',k:'prot',w:16},
+     {t:'DIAS ÚTEIS SEM ENTREGA',k:'du',w:14,tipo:'n'},{t:'STATUS ROTEIRIZAÇÃO',k:'rot',w:40},{t:'OCORRÊNCIA TOTVS',k:'oc',w:30},{t:'OBSERVAÇÃO DA OCORRÊNCIA (TOTVS)',k:'ocObs',w:50},{t:'PROTOCOLO',k:'prot',w:16},
      {t:'STATUS DO PROTOCOLO',k:'protSt',w:46},{t:'STATUS DO PLANO',k:'stPlano',w:20},{t:'CONFERÊNCIA NO PROTOCOLO',k:'conf',w:44},
      {t:'CLASSIFICADO POR',k:'quem',w:36},{t:'RESPONSÁVEL',k:'resp',w:24}], linhas);
 }
@@ -1717,9 +1770,9 @@ function pintarSubVo(maes){
 }
 
 iniciarPagina(async () => {
-  await Promise.all([carregarVendaOrdem(), carregarJustificativas(), carregarProtNF()]);
+  await Promise.all([carregarVendaOrdem(), carregarJustificativas(), carregarProtNF(), carregarOcorr()]);
   $('fFaixa').innerHTML = '<option value="">Todas</option>' + FAIXAS.map(f => `<option value="${f.k}">${f.rot}</option>`).join('');
-  montaFiltroJust();
+  montaFiltroJust(); montaFiltroOc();
   if(JUST.podeCad){ $('bJustCad').style.display = ''; $('bJustCad').onclick = abrirJustCad; }   // 028: só coordenadora/gerente LOG (+ ADM)
   const sem = CACHE.nfs.filter(x => x.faixa_entrega);
   $('fUf').innerHTML = '<option value="">Todas</option>' +
@@ -1744,6 +1797,8 @@ iniciarPagina(async () => {
      {t:'VENCIMENTO',k:'vencimento_real',w:13},{t:'DIAS ÚTEIS SEM ENTREGA',k:'dias_sem_entrega',w:20},
      {t:'FAIXA',w:16,val:r => (FX_POR_K[fxDe(r)] || {}).rot || ''},
      {t:'STATUS ROTEIRIZAÇÃO',w:40,val:r => 'romaneio' in r ? txtRot(r) : ''},
+     {t:'OCORRÊNCIA TOTVS',w:30,val:r => ocRot(ocDe(r))},
+     {t:'OBSERVAÇÃO DA OCORRÊNCIA (TOTVS)',w:50,val:r => (ocDe(r) || {}).observacao || ''},
      {t:'PROTOCOLO',w:16,val:r => (protDe(r) || {}).protocolo || ''},
      {t:'STATUS DO PROTOCOLO',w:46,val:r => PROT.ok ? txtProt(r) : ''},
      {t:'ALERTA ROTEIRIZAÇÃO',w:16,val:r => 'romaneio' in r ? alertaRot(r).nivel : ''},
