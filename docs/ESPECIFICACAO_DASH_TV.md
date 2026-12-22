@@ -654,7 +654,9 @@ Acordo comercial: para o cliente com ICMS-ST, a AMVOX **emite e paga a guia ante
 - **Na tela:** etiqueta "Retida — guia ICMS-ST"; o card "Retidas e seguradas" mostra à parte quantas aguardam a guia.
 - **Bonificação:** a venda retida por qualquer motivo espera o Liberar mesmo com a bonificação aprovada; o protocolo automático sai depois.
 - **Na dúvida, retém:** se a lista de retenções não puder ser lida, a nota desse cliente fica fora da rodada.
-- **Aviso ao Fiscal** (1º aviso e lembrete diário): preparado e **desligado** até a aprovação da prévia.
+- **Aviso ao Fiscal** (no ar desde 22/12/2026, parâmetro `ICMS_ST_AVISO_FISCAL` = SIM): comunicado THOR a Alexandro e Mayara, sem cópia
+  fora do Fiscal, assim que a nota nasce retida, e **lembrete uma vez por dia útil**, a partir das 09h, até o Liberar ou o cancelamento
+  da nota. Um e-mail só por rodada, com todas as notas pendentes.
 
 ## 16. Em aberto — aguardando definição
 
