@@ -196,6 +196,7 @@ function ondeNF(x){
   if(EMISSOR){
     const a = x.apta, t = x.retencao, pd = x.pedido;
     if(pd) return `<span class="am">No pedido de protocolo nº ${pd.id} (${pd.status === 'AGUARDANDO_APROVACAO' ? 'rascunho do automático, aguardando aprovação' : pd.status === 'RODANDO' ? 'sendo processado' : 'na fila' + (pd.agendado_para ? ' — agendado para ' + fHora(pd.agendado_para) : '')}).</span>`;
+    if(ehST(t)) return `<span class="al">RETIDA desde ${fHora(t.em)} — ${esc(t.motivo)}. Depois do pagamento, o Fiscal usa "Liberar" no quadro de aptas.</span>`;
     if(t) return `<span class="al">RETIDA manualmente por ${esc(quem(t.por))} em ${fHora(t.em)} — ${esc(t.motivo || 'sem motivo')}. Use "Liberar" no quadro de aptas.</span>`;
     if(a && a.situacao === 'APTA') return `<span class="am">APTA a liberar — entra no próximo protocolo${a.motivo ? ' · ' + esc(a.motivo) : ''}.</span>`;
     if(a) return `<span class="al">${a.situacao === 'SEGURADA' ? 'SEGURADA (erro de emissão)' : BONIF_SIT[a.situacao] ? BONIF_SIT[a.situacao].toUpperCase() : 'RETIDA'}: ${esc(a.motivo || 'sem motivo')}.</span>`;
@@ -374,6 +375,9 @@ const ROT_PED = {AGUARDANDO_APROVACAO:['Aguardando aprovação','et-dev'], PENDE
 /* VENDA RETIDA POR BONIFICAÇÃO (Silvio 23/11/2026, migração 027): o cliente só aceita receber a compra junto com a bonificação —
    a NF de venda fica no quadro SEM permitir vínculo a protocolo até a decisão do pedido de bonificação do mesmo cliente/loja.
    Aprovada → protocolo automático à LOG (rotina); reprovada → aguardando o Comercial; saída manual = "Liberar" com justificativa. */
+/* GUIA ICMS-ST (Silvio 22/12/2026): nota de cliente com ST nasce RETIDA pela rotina (prot_retencao.retido_por = 'Regra ICMS-ST');
+   o Fiscal emite e paga a guia e clica em "Liberar" informando o pagamento — só então a nota fica apta. */
+const ehST = t => !!t && t.por === 'Regra ICMS-ST';
 const BONIF_SIT = {BONIF_PENDENTE:'Venda c/ Bonf. Pendente', BONIF_REPROVADA:'Venda c/ Bonf. Reprovada'};
 const ehBonif = x => !!BONIF_SIT[x.situacao];
 async function carregaEmissor(){
@@ -402,13 +406,14 @@ function pintaEmissor(){
   const ap = APT.filter(x => x.situacao === 'APTA' && !x.pedido), ret = APT.filter(x => x.situacao === 'RETIDA' || x.situacao === 'SEGURADA' || ehBonif(x)), fila = APT.filter(x => x.pedido);
   const nSeg = ret.filter(x => x.situacao === 'SEGURADA').length;   // SEGURADA = erro de emissão marcado no app Redes (migração 017)
   const nBv = ret.filter(ehBonif).length;
-  const nMan = ret.filter(x => x.retencao && !ehBonif(x) && x.situacao !== 'SEGURADA').length;   // retenção manual (08/12/2026)                            // venda c/ bonificação pendente/reprovada (027)
+  const nST = ret.filter(x => ehST(x.retencao)).length;   // guia ICMS-ST (22/12/2026)
+  const nMan = ret.filter(x => x.retencao && !ehST(x.retencao) && !ehBonif(x) && x.situacao !== 'SEGURADA').length;   // retenção manual (08/12/2026)                            // venda c/ bonificação pendente/reprovada (027)
   const tot = APT.reduce((s, x) => s + x.valor, 0) || 1, sm = l => l.reduce((s, x) => s + x.valor, 0);
   kpis('cardsAp', [
     {titulo:'Aptas a liberar', valor:F.int(ap.length), nota:`${F.curto(sm(ap))} · ${F.pct(100 * sm(ap) / tot)}`
        + (ap.filter(x => x.motivo && !x.retencao).length ? ` · ⚠️ ${F.int(ap.filter(x => x.motivo && !x.retencao).length)} com alerta (bonif. sem fat.)` : '')},
     {titulo:'Retidas e seguradas', valor:F.int(ret.length), alerta:ret.length > 0, nota:`${F.curto(sm(ret))} · ${F.pct(100 * sm(ret) / tot)}`
-       + (ret.length ? ` · ${F.int(nMan)} retida(s) manual · ${F.int(ret.length - nSeg - nBv - nMan)} bonif. retida(s) · ${F.int(nBv)} venda c/ bonif. pendente/reprovada · ${F.int(nSeg)} erro de emissão` : '')},
+       + (ret.length ? ` · ${nST ? F.int(nST) + ' aguardando guia ICMS-ST · ' : ''}${F.int(nMan)} retida(s) manual · ${F.int(ret.length - nSeg - nBv - nMan - nST)} bonif. retida(s) · ${F.int(nBv)} venda c/ bonif. pendente/reprovada · ${F.int(nSeg)} erro de emissão` : '')},
     {titulo:'Em pedido na fila', valor:F.int(fila.length), nota:`${F.curto(sm(fila))} · ${F.pct(100 * sm(fila) / tot)}`},
     {titulo:'Selecionadas', valor:F.int(MARC.size), nota:F.curto(sm(APTAS.filter(x => MARC.has(chN(x)))))},
   ]);
@@ -426,14 +431,16 @@ function pintaEmissor(){
     {k:'emissao', t:'Emissão', fmt:F.data}, {k:'cliente', t:'Cliente', esq:true, html:cliSuf},
     {k:'uf', t:'UF', html:x => esc((x.municipio ? x.municipio + '/' : '') + (x.uf || ''))}, {k:'depositos', t:'Dep.', fmt:v => esc(v || '—')},
     {k:'tipo', t:'Tipo'}, {k:'valor', t:'Valor (c/ IPI)', fmt:F.moeda, cls:'forte'},
-    {k:'situacao', t:'Situação', esq:true, html:x => x.retencao ? `<span class="et et-dev" title="${esc(x.motivo || '')}">Retida</span><div class="nota">${esc(x.motivo || '')}</div>`
+    {k:'situacao', t:'Situação', esq:true, html:x => ehST(x.retencao) ? `<span class="et et-dev" title="${esc(x.motivo || '')}">Retida — guia ICMS-ST</span><div class="nota">${esc(x.retencao.motivo)} · desde ${fHora(x.retencao.em)}</div>`
+       : x.retencao ? `<span class="et et-dev" title="${esc(x.motivo || '')}">Retida</span><div class="nota">${esc(x.motivo || '')}</div>`
        : x.pedido ? `<span class="et et-tra">${x.pedido_status === 'AGUARDANDO_APROVACAO' ? 'No rascunho do dia (aguardando aprovação)' : 'No pedido nº ' + x.pedido}</span>`
        : x.situacao === 'RETIDA' ? `<span class="et et-dev" title="${esc(x.motivo || '')}">Retida</span><div class="nota">${esc(x.motivo || '')}</div>`
        : x.situacao === 'SEGURADA' ? `<span class="et et-dev" title="${esc(x.motivo || '')}">Segurada — erro de emissão</span><div class="nota">${esc(x.motivo || '')}</div>`
        : ehBonif(x) ? `<span class="et et-dev" title="Não pode ir a protocolo até a decisão da bonificação">${BONIF_SIT[x.situacao]}</span><div class="nota">${esc(x.motivo || '')}</div>`
        : '<span class="et et-ent">Apta</span>' + (x.reprotocolar ? '<div class="nota">reenvio por exceção — constava em protocolo de teste</div>' : '')
          + (x.motivo ? `<div class="nota" style="color:#B45309" title="Bonificação sem faturamento: só ALERTA (28/10/2026) — a nota segue no protocolo; use Reter se for o caso">⚠️ ${esc(x.motivo)}</div>` : '')},
-    {k:'_a', t:'', html:x => x.retencao ? `<button class="bt" data-libera="${esc(chN(x))}" title="Libera a retenção: a nota volta a ficar apta">Liberar</button>`
+    {k:'_a', t:'', html:x => ehST(x.retencao) ? `<button class="bt" data-libera="${esc(chN(x))}" data-st="1" title="Guia de ICMS-ST emitida e paga: libera a nota para o protocolo (informar o pagamento)">Liberar</button>`
+       : x.retencao ? `<button class="bt" data-libera="${esc(chN(x))}" title="Libera a retenção: a nota volta a ficar apta">Liberar</button>`
        : ehBonif(x) ? `<button class="bt" data-libbv="${esc(chN(x))}" title="Libera a venda sem esperar a bonificação — justificativa obrigatória (ex.: Comercial confirmou com o cliente a entrega sem a bonificação)">Liberar</button>`
        : x.situacao === 'APTA' && !x.pedido ? `<button class="bt" data-reter="${esc(chN(x))}" title="Segura a nota fora de qualquer protocolo, com motivo (ex.: Comercial solicitou reter)">Reter</button>` : ''}];
   const liga = raiz => {
@@ -543,8 +550,11 @@ function ligaRet(raiz){
     MARC.delete(b.dataset.reter); MARC_R.delete(b.dataset.reter); await carregaEmissor(); pintaEmissor(); });
   raiz.querySelectorAll('[data-libera]').forEach(b => b.onclick = async ev => { ev.stopPropagation();
     const [f, s, d] = b.dataset.libera.split('|');
-    const m = prompt(`LIBERAR a retenção da NF ${d.replace(/^0+/, '')}? Ela volta a ficar apta para protocolo.\nObservação (opcional):`, '');
+    const st = b.dataset.st === '1';
+    const m = prompt(st ? `LIBERAR a NF ${d.replace(/^0+/, '')}: a guia de ICMS-ST foi emitida e PAGA?\nInforme a data do pagamento e o nº da guia (obrigatório — fica registrado com seu e-mail e a hora):`
+      : `LIBERAR a retenção da NF ${d.replace(/^0+/, '')}? Ela volta a ficar apta para protocolo.\nObservação (opcional):`, '');
     if(m === null) return;
+    if(st && m.trim().length < 10) return alert('Informe a data do pagamento e o nº da guia de ICMS-ST (mínimo de 10 caracteres). A nota continua retida.');
     const r = await SB.rpc('prot_liberar_retencao', {p_filial:f, p_serie:s, p_doc:d, p_motivo:m});
     if(r.error) return alert('Não foi possível liberar: ' + r.error.message);
     await carregaEmissor(); pintaEmissor(); });
