@@ -55,7 +55,10 @@ import argparse, datetime as dt, json, socket, sys, urllib.request
 from pathlib import Path
 
 # mesma régua de "falha de conexão" do ETL — uma só, para as duas não divergirem
-from refresh_dash import falha_de_conexao, segura_mac_acordado
+from refresh_dash import falha_de_conexao, segura_mac_acordado, plano_a_em_pausa, PLANO_A_LOCK_S
+# PLANO A / PLANO B (Silvio 17/12/2026 — o mesmo do refresh_dash.py): com o A da carga em pausa, a conferência já lê
+# SEM ESPERAR bloqueio (READ UNCOMMITTED); senão lê com LOCK_TIMEOUT e, se bater em bloqueio (1222), refaz pelo B.
+PLANO = {'B': False}
 
 RAIZ    = Path(__file__).resolve().parent.parent
 ENVFILE = RAIZ / ".env"
@@ -214,6 +217,11 @@ def main():
                            database=ENV["PROTHEUS_DATABASE"], login_timeout=30, timeout=900)
     try:
         cur = conn.cursor(as_dict=True)
+        if PLANO["B"]:
+            cur.execute("SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED")
+            log("PLANO B: leitura sem esperar bloqueio do servidor (READ UNCOMMITTED)")
+        else:
+            cur.execute(f"SET LOCK_TIMEOUT {PLANO_A_LOCK_S * 1000}")
         cur.execute("SELECT GETDATE() AGORA")
         agora_srv = cur.fetchone()["AGORA"]
         skew = abs((agora_srv - dt.datetime.now()).total_seconds())
@@ -423,8 +431,18 @@ def espelho_fatplus(fatplus, cache, origem, antes_do_corte, m_ant, m_cor, corte)
 
 if __name__ == "__main__":
     segura_mac_acordado()
+    PLANO["B"] = plano_a_em_pausa() is not None
     try:
-        sys.exit(main())
+        try:
+            rc = main()
+        except Exception as e:
+            if PLANO["B"] or "1222" not in str(e):
+                raise
+            log(f"PLANO B acionado: tabela bloqueada no servidor por mais de {PLANO_A_LOCK_S} s (erro 1222) — "
+                f"refazendo sem esperar bloqueio")
+            PLANO["B"] = True
+            rc = main()
+        sys.exit(rc)
     except Exception as e:
         if not falha_de_conexao(e):
             raise

@@ -43,7 +43,7 @@ MIGRACOES = RAIZ / "db/migrations"
 ESPEC = RAIZ / "docs/ESPECIFICACAO_DASH_TV.md"
 # Versão da especificação que ESTE código implementa. Mudou regra aprovada → sobe aqui E no
 # documento (linha "**Versão X.Y**"). Se divergirem, o resumo da rodada avisa (não bloqueia).
-ESPEC_VERSAO = "1.62"
+ESPEC_VERSAO = "1.64"
 
 # MANIFESTO — tudo o que a carga grava. Tabela nova no cache = uma linha aqui + migração em
 # db/migrations/ + montagem no main(). A rotina agendada só roda este arquivo: ela passa a
@@ -184,6 +184,38 @@ ERROS_REDE = {20002, 20003, 20004, 20006, 20009, 20017, 20047}   # DB-Lib: conex
 DEADLOCK   = 1205                                               # vítima de deadlock: transitório
 TRAVA      = Path(tempfile.gettempdir()) / "amvox_refresh_dash.lock"
 
+# PLANO A / PLANO B (Silvio 17/12/2026: "Assim como a carga do app de Rede, crie o plano B"). O ETL não usa view: lê
+# direto das tabelas (SF2/SD2/SF4/SA1/GW1…). O que trava é o BLOQUEIO das tabelas no servidor — em 17/12 SA1/SD2/SC5/SC6
+# ficaram bloqueadas e as cargas estouravam o teto. PLANO A = leitura normal, esperando bloqueio no máximo
+# PLANO_A_LOCK_S por consulta. Bloqueio (erro 1222) ou teto de relógio estourado → PLANO B na MESMA rodada, sem esperar
+# os 5 min: a mesma extração lendo SEM ESPERAR bloqueio (READ UNCOMMITTED — mesmo plano B do refresh_cadastro_clientes.py).
+# Depois de uma falha do A, as rodadas seguintes vão direto ao B por PLANO_A_PAUSA_MIN (não empilhar consulta bloqueada no
+# servidor) e então o A é testado de novo. Ressalva: o B pode ler linha ainda não confirmada no Protheus; a próxima
+# rodada do A corrige (upsert por chave; remoção de órfãs com teto de 5%).
+PLANO_A_LOCK_S    = 120
+PLANO_A_PAUSA_MIN = 120
+PLANO_ESTADO      = RAIZ / "ledger_tarefas" / "dash_plano_estado.json"   # fora de .claude/ (pasta protegida)
+
+
+def plano_estado(novo=None):
+    """Lê (novo=None) ou grava o estado do plano A/B. Falha de arquivo nunca derruba a carga."""
+    try:
+        if novo is None:
+            return json.loads(PLANO_ESTADO.read_text()) if PLANO_ESTADO.exists() else {}
+        PLANO_ESTADO.parent.mkdir(exist_ok=True)
+        PLANO_ESTADO.write_text(json.dumps(novo, ensure_ascii=False))
+    except Exception:
+        return {}
+
+
+def plano_a_em_pausa():
+    """datetime até quando o A está em pausa (vai direto ao B) ou None."""
+    falhou = plano_estado().get("plano_a_falhou_em")
+    if not falhou:
+        return None
+    ate = dt.datetime.fromisoformat(falhou) + dt.timedelta(minutes=PLANO_A_PAUSA_MIN)
+    return ate if dt.datetime.now() < ate else None
+
 
 def falha_de_conexao(e):
     """True = queda de conexão (tenta de novo) · False = erro de verdade (para e reporta)."""
@@ -209,13 +241,20 @@ def falha_de_conexao(e):
     return False
 
 
-def _extrai_no_filho(de, ate, saida):
-    """Processo filho: conecta, roda as 3 extrações e deixa o resultado bruto em `saida`."""
+def _extrai_no_filho(de, ate, saida, plano_b=False):
+    """Processo filho: conecta, roda as extrações e deixa o resultado bruto em `saida`."""
     import pickle
     try:
         import pymssql
         conn = pymssql.connect(**PROTHEUS)
         try:
+            c = conn.cursor()               # vale para a sessão inteira (todas as consultas abaixo)
+            if plano_b:
+                c.execute("SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED")
+                log("PLANO B: leitura sem esperar bloqueio do servidor (READ UNCOMMITTED)")
+            else:
+                c.execute(f"SET LOCK_TIMEOUT {PLANO_A_LOCK_S * 1000}")
+            c.close()
             log("extraindo NF de saída...")
             nf = extrai(conn, sql_com_janela(SQL_NF, de, ate))
             log(f"  {len(nf)} NF de faturamento")
@@ -234,20 +273,24 @@ def _extrai_no_filho(de, ate, saida):
             conn.close()
         res = ("ok", (nf, dev, vl, vo, vor, voi))
     except Exception as e:
-        res = ("conexao" if falha_de_conexao(e) else "erro", f"{type(e).__name__}: {str(e)[:300]}")
+        bloqueio = "1222" in str(e)          # Lock request time out (SET LOCK_TIMEOUT do plano A)
+        res = ("lento" if bloqueio else "conexao" if falha_de_conexao(e) else "erro",
+               (f"tabela bloqueada no servidor por mais de {PLANO_A_LOCK_S} s (erro 1222)" if bloqueio
+                else f"{type(e).__name__}: {str(e)[:300]}"))
     with open(saida, "wb") as f:
         pickle.dump(res, f)
 
 
-def tentativa_extracao(de, ate, limite_seg):
+def tentativa_extracao(de, ate, limite_seg, plano_b=False):
     """Uma tentativa em processo filho, com teto no relógio de parede.
-    Devolve ('ok', (nf, dev, vl)) | ('conexao', motivo) | ('erro', motivo)."""
+    Devolve ('ok', dados) | ('lento', motivo) | ('conexao', motivo) | ('erro', motivo).
+    'lento' = bloqueio (1222) ou teto de relógio com a VPN de pé → candidato ao PLANO B."""
     import multiprocessing as mp, pickle
     fd, saida = tempfile.mkstemp(prefix="amvox_dash_", suffix=".pkl")
     os.close(fd)
     try:
         filho = mp.get_context("spawn").Process(target=_extrai_no_filho,
-                                                args=(de, ate, saida), daemon=True)
+                                                args=(de, ate, saida, plano_b), daemon=True)
         filho.start()
         prazo = time.time() + limite_seg
         while filho.is_alive() and time.time() < prazo:
@@ -255,8 +298,9 @@ def tentativa_extracao(de, ate, limite_seg):
         if filho.is_alive():
             filho.kill()
             filho.join(10)
-            return "conexao", (f"extração passou de {limite_seg / 60:g} min no relógio "
-                               f"(réplica travada ou Mac em repouso) — processo encerrado")
+            return ("lento" if vpn_ok() else "conexao"), (
+                f"extração passou de {limite_seg / 60:g} min no relógio "
+                f"(réplica travada ou Mac em repouso) — processo encerrado")
         if os.path.getsize(saida) == 0:
             return "erro", f"o processo de extração terminou sem resultado (código {filho.exitcode})"
         with open(saida, "rb") as f:
@@ -1179,18 +1223,37 @@ def main():
     # 1+2. VPN e extração (somente leitura). Sem conexão → espera e tenta de novo; o painel
     # segue com o retrato anterior enquanto isso.
     n = 0
+    pausa = plano_a_em_pausa()
+    plano = "B" if pausa else "A"
+    plano_motivo = (f"plano A em pausa até {pausa:%H:%M} (falhou às "
+                    f"{plano_estado()['plano_a_falhou_em'][11:16]})") if pausa else None
+    if pausa:
+        log(f"PLANO B direto: {plano_motivo}")
     while True:
         n += 1
         inicio = dt.datetime.now(dt.timezone.utc)      # started_at = início da tentativa que valeu
         if vpn_ok():
-            situacao, info = tentativa_extracao(de, ate, int(args.limite_min * 60))
+            situacao, info = tentativa_extracao(de, ate, int(args.limite_min * 60), plano == "B")
         else:
             situacao, info = "conexao", "VPN OFF"
         if situacao == "ok":
+            if plano == "A" and plano_estado().get("plano_a_falhou_em"):
+                plano_estado({})
+                log("plano A voltou a responder — pausa encerrada")
             break
+        if situacao == "lento" and plano == "A":
+            # PLANO A travado (bloqueio/teto) → PLANO B já, sem esperar; não conta como tentativa perdida
+            plano, n = "B", n - 1
+            plano_motivo = f"plano A sem resposta ({info})"
+            plano_estado({"plano_a_falhou_em": dt.datetime.now().isoformat(timespec="seconds"), "motivo": info})
+            log(f"PLANO B acionado: {plano_motivo} — leitura sem esperar bloqueio; A em pausa por "
+                f"{PLANO_A_PAUSA_MIN} min")
+            continue
         if situacao == "erro":
             log(f"ERRO na extração: {info} — nada gravado.")
             return 1
+        if situacao == "lento":
+            situacao = "conexao"            # o B também não respondeu: segue a regra da conexão
         proxima = time.time() + args.espera_min * 60
         insiste = proxima <= prazo_final if prazo_final else n < args.tentativas
         if not insiste:
@@ -1310,6 +1373,8 @@ def main():
         log(f"RESUMO | status: " + " · ".join(f"{k} {v}" for k, v in sorted(st.items())))
         log(f"RESUMO | fila sem entrega: {len(sem_entrega)} NF · R$ {saldo:,.2f} em aberto · "
             + " · ".join(f"{k}: {fx.get(k,0)}" for k in ("0-2", "3-7", "8-15", "16-30", "31-45", "46-60", "61-90", "91-180", ">180")))
+        if plano == "B":
+            log(f"RESUMO | ⚠️ PLANO B (leitura sem esperar bloqueio): {plano_motivo}")
         log("RESUMO | auditoria: " + (" · ".join(f"{g}/{t} {q}" for (g, t), q in sorted(ca.items()))
                                       or "nenhuma ocorrência"))
         for a in avisos_estrutura:
@@ -1371,9 +1436,26 @@ def main():
            f"da rodada)" if n > 1 else ""))
     resumo(gravados)
     justificativa_entrega_auto()
+    justificativa_em_rota_auto()        # 037 (11/12/2026): ocorrência TOTVS ROTA ITINERANTE → EM ROTA (antes da 034)
     justificativa_expedicao_auto()
     aptas_protocolo()
     return 0
+
+
+def justificativa_em_rota_auto():
+    """Fila sem entrega (Silvio 11/12/2026, migração 037): nota com ocorrência TOTVS "ROTA ITINERANTE" (GFE Registrar Atraso,
+    motivo 02) e justificativa vazia, AG.ROMANEIO ou AG.EXPEDIÇÃO → EM ROTA DE ENTREGA automático (uma vez por nota, com rastro).
+    Regra no banco; só troca com prot_parametro JUST_AUTO_EM_ROTA_TOTVS = SIM. Função ainda não criada (037 não rodada) = ignora."""
+    try:
+        chave = chave_service()
+        req = urllib.request.Request(f"{SUPABASE_URL}/rest/v1/rpc/dash_just_em_rota_totvs", data=b"{}", method="POST",
+                                     headers={"apikey": chave, "Authorization": f"Bearer {chave}",
+                                              "Content-Type": "application/json"})
+        n = json.load(urllib.request.urlopen(req, timeout=60))
+        if n:
+            log(f"justificativas automáticas EM ROTA (ocorrência TOTVS ROTA ITINERANTE): {n}")
+    except Exception as e:
+        log(f"justificativa → EM ROTA automática: não rodou ({e})")
 
 
 def justificativa_expedicao_auto():

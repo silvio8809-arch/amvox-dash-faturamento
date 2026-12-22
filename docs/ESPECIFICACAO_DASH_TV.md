@@ -1,6 +1,6 @@
 # Especificação — Dashboard TV Faturamento & Logística (AMVOX)
 
-**Versão 1.62** · 08/12/2026 · Dono das definições: Silvio Amaral (Controladoria) · Mantido por: Claude
+**Versão 1.64** · 22/12/2026 · Dono das definições: Silvio Amaral (Controladoria) · Mantido por: Claude
 
 > Documento de consulta e de validação. Descreve **o que cada número do painel significa e como é
 > calculado**. Toda definição nova aprovada pelo Silvio gera uma nova versão deste documento, com a
@@ -181,6 +181,15 @@ data de entrega continua "em trânsito"; a devolução aparece na coluna *Devolu
         tem justificativa — o romaneio prova que a LOG tem a nota, então não se exige aceite. Emissão a partir de 01/07/2026.
         Roda no banco depois de cada carga do ETL (função `dash_just_expedicao_auto`). Estreia: 9 notas, R$ 200.468,89.
       - **AG.ROMANEIO que ganhou romaneio → AG.EXPEDIÇÃO** (migração 034, mesma função e mesmo parâmetro).
+      - **Ocorrência do TOTVS "ROTA ITINERANTE" → EM ROTA DE ENTREGA** (11/12/2026, migração 037, parâmetro
+        `JUST_AUTO_EM_ROTA_TOTVS` = SIM): nota sem entrega, emitida a partir de 01/07/2026, com essa ocorrência registrada pela
+        Logística no TOTVS e justificativa vazia, AG.ROMANEIO ou AG.EXPEDIÇÃO. As demais justificativas não mudam (são decisão
+        consciente da LOG). Vale **uma vez por nota**: se a LOG alterar depois, a troca não se repete. Roda depois de cada carga,
+        antes da troca por previsão frustrada.
+    - **Ocorrência do TOTVS** (11/12/2026, pedido da Logística, migração 036): a fila mostra a ocorrência de atraso ou devolução que a
+      LOG registra no TOTVS (tela "Registrar Atraso"): cliente mudou endereço · rota itinerante · questões financeiras · carga foi
+      retida · outros, com a observação. Coluna e filtro próprios na Fila e duas colunas no Excel; no Aging e no Aging LOG aparece abaixo do
+      motivo, aberta pelo "+". O TOTVS não informa data nem usuário do registro.
     - **Justificativa desatualizada → ENTREGA REALIZADA automática** (Silvio 27/11/2026, migração 030): se a nota já tem
       **data de entrega no TOTVS** e o dash a mostra **ENTREGUE** (origem Financeiro, GFE, título quitado ou remessa), qualquer
       justificativa diferente de ENTREGA REALIZADA — inclusive a nota ainda sem justificativa — passa sozinha para
@@ -303,6 +312,13 @@ data de entrega continua "em trânsito"; a devolução aparece na coluna *Devolu
   o plano de ação e os quadros de sinistro/funcionários e venda à ordem) e **Dash** (as 9 faixas com
   quantidade e saldo, *saldo por faixa (aging)*, *plano de ação · justificativa*, *plano de ação · prazo* (vencido, vence hoje, até 7 dias, no prazo, sem prazo), *top clientes* e
   *por transportadora*).
+- **Aging em dois quadros** (10/12/2026): **Vencidos** em cima e **A vencer** embaixo, no mesmo padrão (motivo × faixa). As faixas do
+  *a vencer* contam os dias **até** o vencimento (0–30 · 31–60 · 61–90 · acima de 90). O % é sobre o total de cada quadro; a soma dos
+  dois é o saldo da fila. No Excel, a faixa leva o nome do quadro ("Vencidos · …" / "A vencer · …").
+- **Aging LOG** (aba nova, 10/12/2026): o mesmo quadro, contado pela **data de emissão da nota**, em **dias úteis**. Faixas: até 7 · até
+  15 · até 30 · até 60 · até 90 · acima de 90. O Aging por vencimento continua.
+- **Filtrar motivos** (10/12/2026), no Aging e no Aging LOG: marca um ou vários motivos; vazio = todos. Vale para o quadro, a lista do
+  clique e o Excel, que registra no subtítulo os motivos escolhidos.
 - **Aging — lista da seleção** (04/12/2026): ao escolher uma faixa, a lista traz as colunas do plano de ação da Fila (dias úteis,
   status roteirização, protocolo e status, justificativa com a conferência no protocolo e o histórico) — só leitura; editar continua
   na Fila. O Excel do Aging (base inteira e seleção) leva DIAS ÚTEIS, STATUS ROTEIRIZAÇÃO, PROTOCOLO, STATUS DO PROTOCOLO, STATUS
@@ -506,6 +522,12 @@ as mães das remessas daquele pedido.
 - **Falha de conexão** (VPN, servidor, Mac em repouso) não é erro: a rotina tenta de novo sozinha
   (até 3 vezes, 5 min entre elas; a das 16h30 insiste até as 18h). Sem conexão, nada é gravado e o
   painel segue com o retrato anterior.
+- **Plano A / plano B (Silvio 17/12/2026 — mesmo plano B da carga de Redes):** o painel lê direto das tabelas do
+  Protheus (não usa view); o que trava é o **bloqueio das tabelas no servidor**. **Plano A** = leitura normal, esperando
+  bloqueio no máximo 2 min por consulta. Bloqueio ou tempo estourado → **plano B na mesma rodada, sem esperar**: a mesma
+  leitura **sem esperar o bloqueio** (pode ver lançamento ainda não confirmado no Protheus; a próxima rodada do plano A
+  corrige). Depois de uma falha do A, as rodadas seguintes vão direto ao B por **2 horas** e então o A é testado de novo.
+  O resumo da rodada avisa quando a carga saiu pelo plano B. Medição de 17/12: A bloqueado em 2 min; B completo em 92 s. A conferência segue o mesmo plano.
 - **Travas — se qualquer uma falhar, nada é gravado:**
   1. região × linha soma exatamente o faturamento das notas;
   2. coerência status × fila, nota a nota (seção 6);
@@ -564,6 +586,9 @@ complementar sob demanda).
 | Situação logística | A de cada nota no próprio dash (entregue com data · em trânsito/a expedir) e a transportadora |
 | Aprovação do automático | Desde 23/10/2026 (parâmetro APROVACAO_AUTOMATICO = SIM): às 09h a rotina monta o protocolo do dia como **RASCUNHO** e só o alerta de canceladas/devolvidas sai na hora. Controladoria ou Faturamento aprovam no painel "Protocolo automático do dia — AGUARDANDO APROVAÇÃO": desmarcar = a nota volta às aptas; **Reter** = segura com motivo; **Aprovar e enviar** = a fila (15 min) gera o PDF e envia (assunto normal, central "Automático · aprovado por …"); **Não enviar hoje** = descarta com motivo. Rascunho não aprovado é substituído pelo do dia seguinte (nada se perde). Dia sem notas: e-mail "SEM NOTAS" como antes. NÃO = volta ao envio direto. **Desde 08/12/2026** o rascunho e o protocolo complementar procuram as notas **desde 06/10/2026** (antes: só a última semana) — nota antiga que acabou de ser liberada (ex.: retida por dias) entra no rascunho das 09h |
 | Confirmação de leitura | **Regra universal** (Silvio 22/10/2026): todo e-mail de notificação das rotinas pede confirmação de leitura (Outlook: Opções › Mais opções). A confirmação recebida ("Lida: … PROT-…") vira **ciência na central**: "✓ Fulano · pelo e-mail de notificação · dd/mm hh:mm" (cada leitor no histórico). **Lembrete**: só se não houver NENHUMA confirmação nem ciência depois de CIENCIA_HORAS (2 h) e **repete a cada 2 h** desde o último ("2º LEMBRETE", "3º…") até a primeira confirmação pelo e-mail ou ciência no app (Silvio 23/10/2026); só nas rodadas de dia útil — se alguém leu, nada é enviado a ninguém. **Modo teste** (EMAIL_TESTE): alerta, protocolo e lembrete vão só para o e-mail de teste, com "[TESTE]" e a lista de quem receberia |
+| Horas úteis | **Expediente AMVOX** (Silvio 10/12/2026): toda contagem de pendência de usuário (aceite da LOG, ciência, reimpressão) conta só o expediente — **segunda a sexta, 07h às 17h**, sem feriados. Prazo: **3 horas úteis**. Vale na tela (a hora corrida aparece ao passar o mouse) e nos lembretes por e-mail, que só saem no expediente. Substitui a contagem corrida e as janelas 08h–16h59 e 09h–17h59 citadas em outras linhas e no histórico |
+| Depósito 21 | O depósito 21 (devolução em trânsito) entra no universo **a partir da NF 284832** (Silvio 14/12/2026). Nota anterior só com item no 21 continua fora. Lista atual: 21, 40, 51, 52, 53 e 85 |
+| Falha de conexão | O protocolo lê pela consulta padrão (plano A) e, com bloqueio ou demora, refaz na mesma rodada direto nas tabelas e sem esperar bloqueio (plano B) — 10 e 17/12/2026. Sem conexão com o TOTVS, a rodada encerra e os pedidos ficam na fila; a Controladoria e o Fiscal (Mayara e Alexandro) são avisados de que o protocolo vai atrasar e de quando voltou ao normal (20/12/2026) |
 | Reenvio por exceção | Parâmetro REPROTOCOLAR (lista filial|série|doc): nota que já consta em protocolo volta a ser apta e sai de novo no próximo protocolo (caso: PROT-2026-014 de teste, que só foi ao e-mail do Silvio — duplicidade aceita em 22/10/2026). A rotina tira a nota da lista quando o protocolo real sai; na central a nota fica no protocolo mais recente |
 | Retenção manual | Nota faturada que não pode ser liberada (ex.: "Comercial solicitou reter"): botão **Reter** no rascunho ou nas aptas, motivo obrigatório, fica fora de qualquer protocolo (automático, complementar, aprovação) até **Liberar**, que vale na hora (o motivo some da tela); quem reteve/liberou e quando ficam no histórico de retenções |
 | Item do aceite nos e-mails | Desde 03/12/2026 os e-mails do protocolo (liberação, sem notas, alerta de retenção e lembrete) trazem a ação da LOG como item próprio: **"Logística: dar o ACEITE — …"** |
@@ -571,7 +596,7 @@ complementar sob demanda).
 | Notas aptas a liberar | Só Controladoria e Faturamento veem: notas autorizadas e ainda sem protocolo, atualizadas a cada carga do dash (prot_apta). Cards Aptas · Retidas · Em pedido na fila · Selecionadas (todos filtram a grade). 🔴 **Desde 08/12/2026 o quadro lê todas as notas desde 06/10/2026** (antes, só a última semana — a nota retida há mais tempo sumia do quadro e o registro de bonificação era encerrado por engano; caso Le Biscuit 283654). A nota **retida aparece até ser cancelada ou devolvida**. Filtro **Emissão** (últimos 30 dias — padrão — · 60 · 90 · mais de 90 · todas): os cards e a lista seguem o filtro e o subtítulo mostra quantas ficaram fora do período; NF digitada no filtro ignora o período. O card de retidas mostra à parte quantas são **retenção manual** |
 | Atualizar aptas agora | Botão ↻ no quadro de aptas (só Controladoria e Faturamento): grava um pedido (um pendente por vez); a rodada da fila de complementares (a cada 15 min, dias úteis 09h–17h) atende antes da fila e relê as aptas no TOTVS; a tela mostra a situação e recarrega o quadro ao terminar. VPN/Protheus fora = pedido volta à fila com o motivo |
 | Segurada | Nota de bonificação marcada **ERRO DE EMISSÃO** no app Redes: nunca vai a protocolo e aparece no quadro de aptas como "Segurada — erro de emissão" (sem caixa de seleção; conta no card "Retidas e seguradas") até ser cancelada no TOTVS. Caso 281598 DOMESTILAR (22/10/2026) |
-| Retida | Bonificação com **RETER indicado pelo gestor** (e-mail RETER EXPEDIÇÃO [AV-n] no app Redes) ou com a **venda do 1º pedido cancelada**: não entra em protocolo até o "PODE LIBERAR" enviado (ou justificativa, na venda cancelada). Retenção manual com motivo (botão Reter da aba) também. Bonificação devolvida (anulada) não conta |
+| Retida | **Nota de cliente com ICMS-ST** aguardando a guia (seção 15-A.3). Bonificação com **RETER indicado pelo gestor** (e-mail RETER EXPEDIÇÃO [AV-n] no app Redes) ou com a **venda do 1º pedido cancelada**: não entra em protocolo até o "PODE LIBERAR" enviado (ou justificativa, na venda cancelada). Retenção manual com motivo (botão Reter da aba) também. Bonificação devolvida (anulada) não conta |
 | Alerta (bonificação sem faturamento) | Desde a v1.31 (Silvio 28/10/2026, caso NF 281268): bonificação **sem venda do grupo/raiz de CNPJ** no prazo ± BONIF_PRAZO_DIAS é **só ALERTA** — fica **Apta**, com "⚠️ ALERTA: bonificação sem faturamento…" no quadro de aptas e no rascunho do dia, **segue no protocolo** e não gera notificação automática. O alerta traz a **natureza sugerida** pela observação do pedido no TOTVS (VPC em produtos · Campanha 10% · Bonificação autorizada — mostruário, doação, brinde, marketing, cortesia, amostra, premiação · sem classificação), mesma régua da regra B15 do app Redes (v1.32). Reter é decisão do gestor do protocolo, nota a nota (Reter na aba ou RETER no app Redes); indicada a retenção, antes ou depois do protocolo, segue o fluxo de comunicação (RETER → PODE LIBERAR) — migração 032. Desde a v1.33 a aba confere o alerta **ao vivo** (prot_bonif_alertas): justificou/reteve no app Redes, o alerta some sem esperar a releitura das aptas |
 | Protocolo complementar | O emissor marca as notas aptas e pede o protocolo — na próxima rodada ou agendado. Travas no banco: só notas APTAS, sem protocolo, fora de outro pedido em andamento; horário no passado é recusado. Pedido pendente pode ser cancelado. A rotina do Mac processa a fila a cada 15 min nos dias úteis (09h–17h) e envia no mesmo padrão de e-mail + PDF |
 
@@ -593,7 +618,7 @@ Caso PROT-2026-029: o Fiscal aprovou e enviou o protocolo, mas não mandou todas
 - Card **"Pendências de reimpressão"** (filtro); coluna **Reimpressão** no detalhe (pendente · reimpressa · recebida);
   histórico com quem/quando de cada etapa. Travas no banco: só a LOG pede e dá o aceite; só emissores marcam a reimpressão.
 - Comunicados THOR (rotina da fila, 15 min): pedido → Para Fiscal, Cc LOG · reimpressão enviada → Para LOG, Cc Fiscal ·
-  lembrete ao Fiscal a cada 3 h, dias úteis 08h–16h59, enquanto houver nota sem reimpressão.
+  lembrete ao Fiscal a cada 3 h, contadas em **horas úteis** (seg–sex 07h–17h), enquanto houver nota sem reimpressão.
 
 ### 15-A.2 Venda retida por bonificação pendente (23/11/2026, migração 027 — NO AR; prévias dos comunicados aprovadas pelo Silvio)
 Pedido do Gerente Comercial (via Silvio): o cliente só aceita receber a compra **junto com a bonificação**.
@@ -616,6 +641,20 @@ Pedido do Gerente Comercial (via Silvio): o cliente só aceita receber a compra 
     à LOG **SEGURAR EXPEDIÇÃO**; depois, **PODE EXPEDIR** junto com a NF de bonificação (autorizada) ou o desfecho (reprovada → consultar o
     Comercial; cancelada ou vencida → segue o fluxo normal).
   - Os três comunicados nascem desligados até a aprovação das prévias.
+
+### 15-A.3 Nota retida à espera da guia de ICMS-ST (22/12/2026)
+
+Acordo comercial: para o cliente com ICMS-ST, a AMVOX **emite e paga a guia antes de o carro sair** e depois pede o reembolso.
+- **Regra:** toda nota emitida para esse cliente (venda, bonificação ou remessa) **nasce RETIDA**, com o motivo "Aguardando emissão e
+  pagamento da guia de ICMS-ST pelo Fiscal". Não entra no rascunho, no complementar nem no protocolo automático da bonificação.
+- **Clientes:** lista pela **raiz do CNPJ** (parâmetro `RETER_ICMS_ST_CNPJ`; vazio = regra desligada). Hoje: **Supermercados BH**
+  (04.641.376) e **DAVO Supermercados** (52.130.481, inclui as lojas Poupaki Atacadista), qualquer filial. A regra é por cliente porque o ICMS-ST sai **zerado na nota** — a guia é avulsa.
+- **Liberação:** depois de pagar, o Fiscal clica em **Liberar** e informa a **data do pagamento e o nº da guia** (obrigatório). Fica
+  registrado com usuário e hora. A nota liberada fica apta na hora e não volta a ser retida.
+- **Na tela:** etiqueta "Retida — guia ICMS-ST"; o card "Retidas e seguradas" mostra à parte quantas aguardam a guia.
+- **Bonificação:** a venda retida por qualquer motivo espera o Liberar mesmo com a bonificação aprovada; o protocolo automático sai depois.
+- **Na dúvida, retém:** se a lista de retenções não puder ser lida, a nota desse cliente fica fora da rodada.
+- **Aviso ao Fiscal** (1º aviso e lembrete diário): preparado e **desligado** até a aprovação da prévia.
 
 ## 16. Em aberto — aguardando definição
 
@@ -676,6 +715,8 @@ Pedido do Gerente Comercial (via Silvio): o cliente só aceita receber a compra 
 | 1.59 | 01/12/2026 | **Tráfego — cópia local:** as telas e a TV guardam a base no navegador e baixam só o que mudou a cada carga (conferência do total; leitura completa 1× por dia); rotinas do Mac com resposta compactada — seção 14 | Silvio Amaral |
 | 1.60 | 02/12/2026 | **Venda × bonificação:** venda só liberada com a NF de bonificação autorizada; validade de 30 dias do pedido de bonificação; posição diária também das reprovadas (até o Liberar do Fiscal) e Fiscal em cópia; aviso SEGURAR / PODE EXPEDIR quando a bonificação entra depois do protocolo — migração 030 (seção 15-A.2) | Silvio Amaral |
 | 1.62 | 08/12/2026 | **Fila sem entrega e alertas THOR (03–08/12):** justificativa **AG.ROMANEIO** e definições AG.ROMANEIO × AG.EXPEDIÇÃO; trocas automáticas (NFS NÃO ENVIADA com aceite → AG.ROMANEIO/AG.EXPEDIÇÃO; sem justificativa + previsão frustrada → AG.EXPEDIÇÃO; AG.ROMANEIO com romaneio → AG.EXPEDIÇÃO — migrações 033/034); conferência no protocolo refeita a cada rodada e regra dos 4 dias do "rever a classificação"; NFS NÃO ENVIADA = comunicado único ao Fiscal (≥ 2 d.ú., sem aceite e sem romaneio, conferência ao vivo); coluna **No status desde** em dias úteis (migração 035) e réguas da quarta (FAT TRANSP > 3 · AG.CANC > 7 · tratativas > 10 · EM ROTA > 35; FAT TRANSP com boleto pausado); THOR de segunda com Nordeste > 14 d.ú., romaneio sem aceite e AG.CANCELAMENTO com chamado ao Fiscal; Aging com as colunas do plano (tela e Excel); regras gerais dos alertas (catálogo/auditoria, corte 01/07/2026, **responsável no Para**, padrão LOG = Ingrid) — seções 7.1, 7.3 e 7.4 · **Protocolos:** quadro de aptas desde 06/10/2026 com filtro Emissão; retida aparece até cancelada/devolvida; devolvida por inteiro fora; lista FORA_PROTOCOLO; rascunho e complementar desde 06/10; consulta de nota anterior a 06/10; item "Logística: dar o ACEITE" — seção 15-A | Silvio Amaral |
+| 1.63 | 17/12/2026 | **Plano A / plano B da carga:** bloqueio das tabelas no servidor (ou tempo estourado) → mesma leitura sem esperar o bloqueio na mesma rodada; A em pausa por 2 h depois de falhar; resumo avisa (seção 14) | Silvio Amaral |
+| 1.64 | 22/12/2026 | **Consolidação de 10 a 22/12:** Aging em dois quadros (Vencidos e A vencer), aba **Aging LOG** por emissão em dias úteis e filtro de motivos (7.3); **ocorrência do TOTVS** na fila (migração 036) e troca automática para EM ROTA DE ENTREGA (migração 037) (7.1) · **Protocolos:** contagem em **horas úteis** (seg–sex 07h–17h), depósito 21 a partir da NF 284832, planos A/B e aviso de falta de conexão (15-A), **nota retida à espera da guia de ICMS-ST** (15-A.3) | Silvio Amaral |
 | 1.61 | 02/12/2026 | **Tráfego — 3ª rodada:** a carga só remarca (`updated_at`) a nota que mudou de fato; cópia local vale 7 dias (não mais 1 dia); TV e telas na mesma cópia; nota cancelada baixa só as chaves; varredura de notas sumidas confere pela contagem; conferência de hora em hora só nos últimos 90 dias (base inteira às 16h30) — seção 14 | Silvio Amaral |
 | 1.31 | 28/10/2026 | Aba **Protocolos**: bonificação **sem faturamento** deixa de ser retida automaticamente — vira **ALERTA** (fica apta e segue no protocolo); **retida** só com RETER indicado pelo gestor ou venda do 1º pedido cancelada — migração 032 (seção 15-A) | Silvio Amaral |
 | 1.30 | 22/10/2026 | Aba **Protocolos**: fim do modo teste; **reenvio por exceção** (REPROTOCOLAR); **Liberar** vale na hora; filtros NF/cliente valem também para as aptas — migração 020 (seção 15-A) | Silvio Amaral |
