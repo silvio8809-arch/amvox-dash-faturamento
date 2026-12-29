@@ -1,6 +1,6 @@
 # Especificação — Dashboard TV Faturamento & Logística (AMVOX)
 
-**Versão 1.64** · 22/12/2026 · Dono das definições: Silvio Amaral (Controladoria) · Mantido por: Claude
+**Versão 1.65** · 29/12/2026 · Dono das definições: Silvio Amaral (Controladoria) · Mantido por: Claude
 
 > Documento de consulta e de validação. Descreve **o que cada número do painel significa e como é
 > calculado**. Toda definição nova aprovada pelo Silvio gera uma nova versão deste documento, com a
@@ -596,7 +596,7 @@ complementar sob demanda).
 | Notas aptas a liberar | Só Controladoria e Faturamento veem: notas autorizadas e ainda sem protocolo, atualizadas a cada carga do dash (prot_apta). Cards Aptas · Retidas · Em pedido na fila · Selecionadas (todos filtram a grade). 🔴 **Desde 08/12/2026 o quadro lê todas as notas desde 06/10/2026** (antes, só a última semana — a nota retida há mais tempo sumia do quadro e o registro de bonificação era encerrado por engano; caso Le Biscuit 283654). A nota **retida aparece até ser cancelada ou devolvida**. Filtro **Emissão** (últimos 30 dias — padrão — · 60 · 90 · mais de 90 · todas): os cards e a lista seguem o filtro e o subtítulo mostra quantas ficaram fora do período; NF digitada no filtro ignora o período. O card de retidas mostra à parte quantas são **retenção manual** |
 | Atualizar aptas agora | Botão ↻ no quadro de aptas (só Controladoria e Faturamento): grava um pedido (um pendente por vez); a rodada da fila de complementares (a cada 15 min, dias úteis 09h–17h) atende antes da fila e relê as aptas no TOTVS; a tela mostra a situação e recarrega o quadro ao terminar. VPN/Protheus fora = pedido volta à fila com o motivo |
 | Segurada | Nota de bonificação marcada **ERRO DE EMISSÃO** no app Redes: nunca vai a protocolo e aparece no quadro de aptas como "Segurada — erro de emissão" (sem caixa de seleção; conta no card "Retidas e seguradas") até ser cancelada no TOTVS. Caso 281598 DOMESTILAR (22/10/2026) |
-| Retida | **Nota de cliente com ICMS-ST** aguardando a guia (seção 15-A.3). Bonificação com **RETER indicado pelo gestor** (e-mail RETER EXPEDIÇÃO [AV-n] no app Redes) ou com a **venda do 1º pedido cancelada**: não entra em protocolo até o "PODE LIBERAR" enviado (ou justificativa, na venda cancelada). Retenção manual com motivo (botão Reter da aba) também. Bonificação devolvida (anulada) não conta |
+| Retida | **Nota de cliente com ICMS-ST** aguardando a guia (seção 15-A.3). Bonificação com **RETER indicado pelo gestor** (e-mail RETER EXPEDIÇÃO [AV-n] no app Redes) ou com a **venda do 1º pedido cancelada**: não entra em protocolo até o "PODE LIBERAR" enviado (ou justificativa, na venda cancelada). Retenção manual com motivo (botão Reter da aba) também; acima de 5 dias úteis, quem reteve recebe um aviso para analisar (seção 15-A.4). Bonificação devolvida (anulada) não conta |
 | Alerta (bonificação sem faturamento) | Desde a v1.31 (Silvio 28/10/2026, caso NF 281268): bonificação **sem venda do grupo/raiz de CNPJ** no prazo ± BONIF_PRAZO_DIAS é **só ALERTA** — fica **Apta**, com "⚠️ ALERTA: bonificação sem faturamento…" no quadro de aptas e no rascunho do dia, **segue no protocolo** e não gera notificação automática. O alerta traz a **natureza sugerida** pela observação do pedido no TOTVS (VPC em produtos · Campanha 10% · Bonificação autorizada — mostruário, doação, brinde, marketing, cortesia, amostra, premiação · sem classificação), mesma régua da regra B15 do app Redes (v1.32). Reter é decisão do gestor do protocolo, nota a nota (Reter na aba ou RETER no app Redes); indicada a retenção, antes ou depois do protocolo, segue o fluxo de comunicação (RETER → PODE LIBERAR) — migração 032. Desde a v1.33 a aba confere o alerta **ao vivo** (prot_bonif_alertas): justificou/reteve no app Redes, o alerta some sem esperar a releitura das aptas |
 | Protocolo complementar | O emissor marca as notas aptas e pede o protocolo — na próxima rodada ou agendado. Travas no banco: só notas APTAS, sem protocolo, fora de outro pedido em andamento; horário no passado é recusado. Pedido pendente pode ser cancelado. A rotina do Mac processa a fila a cada 15 min nos dias úteis (09h–17h) e envia no mesmo padrão de e-mail + PDF |
 
@@ -657,6 +657,24 @@ Acordo comercial: para o cliente com ICMS-ST, a AMVOX **emite e paga a guia ante
 - **Aviso ao Fiscal** (no ar desde 22/12/2026, parâmetro `ICMS_ST_AVISO_FISCAL` = SIM): comunicado THOR a Alexandro e Mayara, sem cópia
   fora do Fiscal, assim que a nota nasce retida, e **lembrete uma vez por dia útil**, a partir das 09h, até o Liberar ou o cancelamento
   da nota. Um e-mail só por rodada, com todas as notas pendentes.
+
+### 15-A.4 Nota retida à mão há mais de 5 dias úteis (29/12/2026)
+
+Regra do Silvio (29/12/2026): a nota retida há mais de 5 dias úteis volta a **quem reteve**, para analisar se ainda precisa ficar retida.
+Se ela já estiver em romaneio, o aviso informa.
+- **O que entra:** nota retida pelo botão **Reter** e ainda não liberada, há **mais de 5 dias úteis** (o dia da retenção não conta), que
+  continua no quadro de aptas.
+- **O que fica fora:** retenções com fluxo próprio — guia de ICMS-ST (15-A.3), venda retida por bonificação (15-A.2) e bonificação com
+  RETER do app Redes —, nota cancelada, devolvida por inteiro ou já protocolada e a lista `FORA_PROTOCOLO`.
+- **Quem recebe:** só quem reteve, sem cópia. Um comunicado THOR por pessoa, com todas as notas dela acima do prazo.
+- **O que o aviso pede:** clicar em **Liberar**, dar andamento ao cancelamento ou à devolução, ou responder com o motivo e a previsão em
+  3 dias úteis.
+- **Romaneio:** número, situação e saída registrada, lidos no TOTVS na hora. Com saída registrada, o aviso pede para confirmar com a
+  Logística se a mercadoria já saiu; sem saída, pede para avisar a Logística antes dela. A retenção na aba **não impede** o romaneio no TOTVS.
+- **Quando sai:** conferência uma vez por dia útil, a partir das 09h. Repete a cada **3 dias úteis** até o **Liberar**; sai antes disso se
+  uma nota já avisada ganhar romaneio.
+- **Sem leitura, não envia:** se as retenções ou o romaneio não puderem ser lidos, o aviso fica para a rodada seguinte.
+- **Parâmetro:** `RETIDA_PARADA_AVISO` = SIM (no ar desde 29/12/2026; NAO desliga).
 
 ## 16. Em aberto — aguardando definição
 
@@ -719,6 +737,7 @@ Acordo comercial: para o cliente com ICMS-ST, a AMVOX **emite e paga a guia ante
 | 1.62 | 08/12/2026 | **Fila sem entrega e alertas THOR (03–08/12):** justificativa **AG.ROMANEIO** e definições AG.ROMANEIO × AG.EXPEDIÇÃO; trocas automáticas (NFS NÃO ENVIADA com aceite → AG.ROMANEIO/AG.EXPEDIÇÃO; sem justificativa + previsão frustrada → AG.EXPEDIÇÃO; AG.ROMANEIO com romaneio → AG.EXPEDIÇÃO — migrações 033/034); conferência no protocolo refeita a cada rodada e regra dos 4 dias do "rever a classificação"; NFS NÃO ENVIADA = comunicado único ao Fiscal (≥ 2 d.ú., sem aceite e sem romaneio, conferência ao vivo); coluna **No status desde** em dias úteis (migração 035) e réguas da quarta (FAT TRANSP > 3 · AG.CANC > 7 · tratativas > 10 · EM ROTA > 35; FAT TRANSP com boleto pausado); THOR de segunda com Nordeste > 14 d.ú., romaneio sem aceite e AG.CANCELAMENTO com chamado ao Fiscal; Aging com as colunas do plano (tela e Excel); regras gerais dos alertas (catálogo/auditoria, corte 01/07/2026, **responsável no Para**, padrão LOG = Ingrid) — seções 7.1, 7.3 e 7.4 · **Protocolos:** quadro de aptas desde 06/10/2026 com filtro Emissão; retida aparece até cancelada/devolvida; devolvida por inteiro fora; lista FORA_PROTOCOLO; rascunho e complementar desde 06/10; consulta de nota anterior a 06/10; item "Logística: dar o ACEITE" — seção 15-A | Silvio Amaral |
 | 1.63 | 17/12/2026 | **Plano A / plano B da carga:** bloqueio das tabelas no servidor (ou tempo estourado) → mesma leitura sem esperar o bloqueio na mesma rodada; A em pausa por 2 h depois de falhar; resumo avisa (seção 14) | Silvio Amaral |
 | 1.64 | 22/12/2026 | **Consolidação de 10 a 22/12:** Aging em dois quadros (Vencidos e A vencer), aba **Aging LOG** por emissão em dias úteis e filtro de motivos (7.3); **ocorrência do TOTVS** na fila (migração 036) e troca automática para EM ROTA DE ENTREGA (migração 037) (7.1) · **Protocolos:** contagem em **horas úteis** (seg–sex 07h–17h), depósito 21 a partir da NF 284832, planos A/B e aviso de falta de conexão (15-A), **nota retida à espera da guia de ICMS-ST** (15-A.3) | Silvio Amaral |
+| 1.65 | 29/12/2026 | **Protocolos:** nota **retida à mão há mais de 5 dias úteis** gera aviso THOR só a quem reteve, com a informação do romaneio, e repete a cada 3 dias úteis até o Liberar (seção 15-A.4) | Silvio Amaral |
 | 1.61 | 02/12/2026 | **Tráfego — 3ª rodada:** a carga só remarca (`updated_at`) a nota que mudou de fato; cópia local vale 7 dias (não mais 1 dia); TV e telas na mesma cópia; nota cancelada baixa só as chaves; varredura de notas sumidas confere pela contagem; conferência de hora em hora só nos últimos 90 dias (base inteira às 16h30) — seção 14 | Silvio Amaral |
 | 1.31 | 28/10/2026 | Aba **Protocolos**: bonificação **sem faturamento** deixa de ser retida automaticamente — vira **ALERTA** (fica apta e segue no protocolo); **retida** só com RETER indicado pelo gestor ou venda do 1º pedido cancelada — migração 032 (seção 15-A) | Silvio Amaral |
 | 1.30 | 22/10/2026 | Aba **Protocolos**: fim do modo teste; **reenvio por exceção** (REPROTOCOLAR); **Liberar** vale na hora; filtros NF/cliente valem também para as aptas — migração 020 (seção 15-A) | Silvio Amaral |
